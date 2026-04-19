@@ -1,0 +1,286 @@
+---
+title: "Fusion Strategies: Combining GNN and RNN Embeddings"
+description: "Concatenation, ensemble, and attention fusion strategies for combining GNN spatial and RNN temporal embeddings for cardiomyocyte classification."
+---
+
+After the GNN and RNN components produce their respective embeddings — 128-dimensional spatial vectors and 512-dimensional temporal vectors — a fusion layer combines them for final cardiomyocyte differentiation classification. Three strategies are implemented, each making different trade-offs between simplicity, accuracy, and interpretability. The ensemble strategy achieves the best result at 96.67% test accuracy, matching the standalone RNN while adding spatial context from the GNN.
+
+## Embedding alignment
+
+Before any fusion strategy can run, the GNN and RNN embeddings must be aligned to the same sample space. The `EmbeddingAligner` class handles loading, matching, and normalizing embeddings from both modalities.
+
+```python
+class EmbeddingAligner:
+    """Step 1: Load and align GNN and RNN embeddings"""
+
+    def __init__(self, gnn_dir, rnn_dir):
+        self.gnn_dir = Path(gnn_dir)
+        self.rnn_dir = Path(rnn_dir)
+        self.gnn_embeddings = None    # shape: [n_samples, 128]
+        self.rnn_embeddings = None    # shape: [n_samples, 512]
+        self.aligned_targets = None
+        self.scaler_gnn = StandardScaler()
+        self.scaler_rnn = StandardScaler()
+
+    def normalize_embeddings(self, method='standard'):
+        """Normalize embeddings using StandardScaler or MinMaxScaler"""
+        if method == 'standard':
+            self.gnn_embeddings = self.scaler_gnn.fit_transform(self.gnn_embeddings)
+            self.rnn_embeddings = self.scaler_rnn.fit_transform(self.rnn_embeddings)
+
+    def reduce_dimensions(self, gnn_dim=None, rnn_dim=None):
+        """Optional PCA dimensionality reduction"""
+        if gnn_dim and gnn_dim < self.gnn_embeddings.shape[1]:
+            pca_gnn = PCA(n_components=gnn_dim)
+            self.gnn_embeddings = pca_gnn.fit_transform(self.gnn_embeddings)
+```
+
+Alignment proceeds via shared sample IDs when metadata is available, or falls back to class-stratified alignment that matches sample counts per class across both datasets.
+
+## Strategy 1: Concatenation fusion (early fusion)
+
+Concatenation fusion merges the two embeddings into a single 640-dimensional vector (128 + 512) and passes it through a shared MLP with two hidden layers before the final 4-class output.
+
+```python
+# From hybrid_gnn_rnn_model.py
+# Strategy 1: Early Fusion (Concatenation)
+class ConcatenationFusion(nn.Module):
+    def __init__(self):
+        self.fusion = nn.Sequential(
+            nn.Linear(640, 256),  # 128 GNN + 512 RNN
+            nn.ReLU(),
+            nn.Dropout(0.3),
+            nn.Linear(256, 128),
+            nn.ReLU(),
+            nn.Linear(128, 4)
+        )
+```
+
+The `HybridGNNRNN` model implements this as:
+
+```python
+class HybridGNNRNN(nn.Module):
+    def __init__(self, gnn_dim, rnn_dim, num_classes,
+                 fusion_strategy='concatenation',
+                 hidden_dims=[256, 128], dropout=0.3, mc_dropout=False):
+        super(HybridGNNRNN, self).__init__()
+        # ...
+        if fusion_strategy == 'concatenation':
+            fusion_dim = gnn_dim + rnn_dim   # 640
+            self.fusion_head = self._create_classifier(fusion_dim, hidden_dims, num_classes)
+
+    def forward(self, gnn_emb, rnn_emb):
+        if self.fusion_strategy == 'concatenation':
+            fused_emb = torch.cat([gnn_emb, rnn_emb], dim=1)  # [batch, 640]
+            output = self.fusion_head(fused_emb)
+            return output, None
+```
+
+The `_create_classifier` method builds a `[640 → 256 → 128 → 4]` MLP with `BatchNorm1d`, `ReLU`, and optional Monte Carlo dropout:
+
+```python
+def _create_classifier(self, input_dim, hidden_dims, num_classes):
+    layers = []
+    prev_dim = input_dim
+    for hidden_dim in hidden_dims:
+        layers.extend([
+            nn.Linear(prev_dim, hidden_dim),
+            nn.ReLU(),
+            nn.BatchNorm1d(hidden_dim),
+            MCDropout(0.3) if self.mc_dropout else nn.Dropout(0.3)
+        ])
+        prev_dim = hidden_dim
+    layers.append(nn.Linear(prev_dim, num_classes))
+    return nn.Sequential(*layers)
+```
+
+## Strategy 2: Ensemble fusion (late fusion)
+
+Ensemble fusion keeps the GNN and RNN embeddings separate, passes each through its own classification head, and combines the resulting class-probability vectors using learnable scalar weights initialized at 0.3 (GNN) and 0.7 (RNN).
+
+```python
+# Strategy 2: Late Fusion (Ensemble)
+class EnsembleFusion(nn.Module):
+    def __init__(self):
+        self.gnn_head = nn.Linear(128, 4)
+        self.rnn_head = nn.Linear(512, 4)
+        self.weights = nn.Parameter(torch.tensor([0.3, 0.7]))
+```
+
+In `HybridGNNRNN`, the ensemble branch creates full MLP heads (not single linear layers) and uses a single learnable weight `alpha` to blend GNN and RNN outputs:
+
+```python
+elif fusion_strategy == 'ensemble':
+    self.gnn_head = self._create_classifier(gnn_dim, hidden_dims, num_classes)
+    self.rnn_head = self._create_classifier(rnn_dim, hidden_dims, num_classes)
+    self.ensemble_weight = nn.Parameter(torch.tensor(0.5))  # Learnable
+
+def forward(self, gnn_emb, rnn_emb):
+    # ...
+    elif self.fusion_strategy == 'ensemble':
+        gnn_output = self.gnn_head(gnn_emb)
+        rnn_output = self.rnn_head(rnn_emb)
+
+        # Weighted combination with sigmoid-bounded alpha
+        alpha = torch.sigmoid(self.ensemble_weight)
+        output = alpha * gnn_output + (1 - alpha) * rnn_output
+
+        return output, {
+            'alpha': alpha,
+            'gnn_output': gnn_output,
+            'rnn_output': rnn_output
+        }
+```
+
+<Tip>
+  The ensemble strategy returns an `alpha` value in its second output, allowing you to inspect how much each modality contributed to each prediction at inference time. This is useful for interpretability and diagnosing modality imbalance.
+</Tip>
+
+## Strategy 3: Attention fusion (dynamic)
+
+Attention fusion learns per-sample importance weights for the GNN and RNN embeddings, then projects each to a shared hidden dimension before computing a weighted sum. The `AttentionFusion` module uses a small feedforward network over the concatenated 640-dim vector to predict two scalar weights via softmax.
+
+```python
+class AttentionFusion(nn.Module):
+    """
+    Attention-based fusion mechanism
+    Learns dynamic weights for GNN and RNN embeddings per sample
+    """
+
+    def __init__(self, gnn_dim, rnn_dim, hidden_dim=64):
+        super(AttentionFusion, self).__init__()
+
+        # Attention network: 640 → 64 → 2 (softmax weights)
+        self.attention_net = nn.Sequential(
+            nn.Linear(gnn_dim + rnn_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(0.3),
+            nn.Linear(hidden_dim, 2),   # Output: [w_gnn, w_rnn]
+            nn.Softmax(dim=1)
+        )
+
+        # Project embeddings to the same dimension
+        self.gnn_proj = nn.Linear(gnn_dim, hidden_dim)
+        self.rnn_proj = nn.Linear(rnn_dim, hidden_dim)
+
+    def forward(self, gnn_emb, rnn_emb):
+        combined = torch.cat([gnn_emb, rnn_emb], dim=1)    # [batch, 640]
+        attention_weights = self.attention_net(combined)    # [batch, 2]
+
+        gnn_proj = self.gnn_proj(gnn_emb)                  # [batch, hidden_dim]
+        rnn_proj = self.rnn_proj(rnn_emb)                  # [batch, hidden_dim]
+
+        weighted_gnn = attention_weights[:, 0:1] * gnn_proj
+        weighted_rnn = attention_weights[:, 1:2] * rnn_proj
+
+        fused_embedding = weighted_gnn + weighted_rnn       # [batch, hidden_dim]
+        return fused_embedding, attention_weights
+```
+
+The `MultiheadAttention(640, 8)` variant from the README uses PyTorch's built-in module as an alternative formulation:
+
+```python
+# Strategy 3: Attention Fusion (Dynamic) — alternative formulation
+class AttentionFusion(nn.Module):
+    def __init__(self):
+        self.attention = nn.MultiheadAttention(640, 8)
+        self.classifier = nn.Linear(640, 4)
+```
+
+## Performance comparison
+
+Results from the primary experimental run as reported in `RESULTS.md`:
+
+| Strategy | Accuracy | F1-score | Precision | Recall | Avg confidence |
+|----------|----------|----------|-----------|--------|----------------|
+| **Ensemble** | **96.67%** | **96.61%** | **97.22%** | **95.83%** | 78.82% |
+| Attention | 86.67% | 86.67% | 85.42% | 85.42% | 91.66% |
+| Concatenation | 80.00% | 79.11% | 81.25% | 77.08% | 88.23% |
+
+<Note>
+  The ensemble strategy achieves the highest accuracy at 96.67% and is the recommended choice. Concatenation and attention fusion are provided as alternative baselines and may yield different results depending on random seed and data alignment.
+</Note>
+
+5-fold cross-validation results for the ensemble fusion strategy:
+
+```python
+CV_RESULTS = {
+    'accuracy_mean': 0.9667,
+    'accuracy_std':  0.0333,
+    'f1_mean':       0.9661,
+    'precision_mean':0.9722,
+    'recall_mean':   0.9583
+}
+```
+
+## Choosing a fusion strategy
+
+<AccordionGroup>
+  <Accordion title="Use concatenation when you want the simplest baseline">
+    Concatenation is the easiest fusion to implement and debug. It always has access to the full 640-dimensional joint feature space and trains quickly. Choose it when you want a strong, well-understood baseline or when training speed matters more than maximizing accuracy.
+  </Accordion>
+  <Accordion title="Use ensemble when you want best accuracy and interpretability">
+    Ensemble fusion achieves the best accuracy (96.67%) and returns a per-prediction `alpha` value showing how much each modality contributed. The two modality heads train independently on lower-dimensional inputs, making it efficient. Start here for production use.
+  </Accordion>
+  <Accordion title="Use attention when you need per-sample modality weighting">
+    Attention fusion computes per-sample softmax weights over the combined embedding, making it interpretable at the individual-prediction level. In experiments it achieved 86.67% accuracy — lower than ensemble but with richer per-sample interpretability for cases where modality importance is expected to vary across samples.
+  </Accordion>
+  <Accordion title="Use Monte Carlo dropout for uncertainty-aware predictions">
+    All three strategies support MC dropout by setting `mc_dropout=True` at instantiation. This enables the `predict_with_uncertainty` method, which runs `n_samples` stochastic forward passes and returns predictive entropy, aleatoric uncertainty, and epistemic uncertainty alongside mean predictions.
+
+    ```python
+    model = HybridGNNRNN(
+        gnn_dim=128, rnn_dim=512, num_classes=4,
+        fusion_strategy='ensemble',
+        mc_dropout=True
+    )
+
+    uncertainty = model.predict_with_uncertainty(
+        gnn_emb, rnn_emb, n_samples=100
+    )
+    # Keys: mean_predictions, variance, predictive_entropy,
+    #       aleatoric_uncertainty, epistemic_uncertainty, confidence
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Instantiating the hybrid model
+
+```python
+from src.models.hybrid_gnn_rnn_model import HybridGNNRNN, EmbeddingAligner
+
+# Step 1: Load and align embeddings
+aligner = EmbeddingAligner(
+    gnn_dir='analysis/gnn_embeddings',
+    rnn_dir='analysis/rnn_embeddings'
+)
+aligner.load_embeddings()
+aligner.normalize_embeddings(method='standard')
+
+# Step 2: Instantiate the hybrid model
+model = HybridGNNRNN(
+    gnn_dim=aligner.gnn_embeddings.shape[1],   # 128
+    rnn_dim=aligner.rnn_embeddings.shape[1],   # 512
+    num_classes=4,
+    fusion_strategy='ensemble',                # 'concatenation' | 'ensemble' | 'attention'
+    hidden_dims=[256, 128],
+    dropout=0.3,
+    mc_dropout=False
+)
+
+# Step 3: Forward pass
+gnn_emb = torch.FloatTensor(aligner.gnn_embeddings)
+rnn_emb = torch.FloatTensor(aligner.rnn_embeddings)
+
+output, info = model(gnn_emb, rnn_emb)
+# output shape: [n_samples, 4]
+```
+
+<CardGroup cols={2}>
+  <Card title="GNN component" icon="diagram-project" href="/architecture/gnn-component">
+    Produces the 128-dim spatial embeddings consumed by all three fusion strategies.
+  </Card>
+  <Card title="RNN component" icon="timeline" href="/architecture/rnn-component">
+    Produces the 512-dim temporal embeddings consumed by all three fusion strategies.
+  </Card>
+</CardGroup>

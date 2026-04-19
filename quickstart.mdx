@@ -1,80 +1,161 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Quickstart: Install and train Hybrid GNN-RNN"
+description: "Clone the repository, install Python dependencies, place your datasets, and train the GNN, RNN, and hybrid ensemble models from scratch."
 ---
 
-## Get started in three steps
+This guide walks you through cloning the repository, setting up a Python virtual environment, installing all dependencies, and running each training stage. The full pipeline — from raw data to a trained hybrid ensemble — takes approximately 30–60 minutes depending on your hardware. Make sure you have Python 3.8 or later installed before starting.
 
-Get your documentation site running locally and make your first customization.
+## System requirements
 
-### Step 1: Set up your local environment
+| Requirement | Minimum version |
+|-------------|----------------|
+| Python | 3.8+ |
+| PyTorch | 2.1.0 |
+| PyTorch Geometric | 2.4.0 |
+| RAM | 16 GB recommended |
+| GPU | Optional (CUDA-compatible) |
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+<Info>
+  A GPU is not required, but training the GNN and RNN components on CPU will be significantly slower. The models were developed and validated with CUDA support via PyTorch 2.1.0.
+</Info>
 
-### Step 2: Deploy your changes
+## Environment setup and training
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+<Steps>
+  <Step title="Clone the repository">
+    Download the source code from GitHub:
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    ```bash
+    git clone https://github.com/Tumo505/HybridGnnRnn.git
+    cd HybridGnnRnn
+    ```
+  </Step>
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+  <Step title="Create a virtual environment">
+    Isolate dependencies using a Python virtual environment:
 
-### Step 3: Go live
+    <Tabs>
+      <Tab title="Linux / macOS">
+        ```bash
+        python -m venv venv
+        source venv/bin/activate
+        ```
+      </Tab>
+      <Tab title="Windows">
+        ```bash
+        python -m venv venv
+        venv\Scripts\activate
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+  <Step title="Install dependencies">
+    Install all required packages from the pinned requirements file:
 
-## Next steps
+    ```bash
+    pip install -r requirements.txt
+    ```
 
-Now that you have your docs running, explore these key features:
+    This installs the full dependency set, including:
+
+    | Package | Version | Purpose |
+    |---------|---------|---------|
+    | `torch` | 2.1.0 | Core deep learning framework |
+    | `torch-geometric` | 2.4.0 | Graph neural network library |
+    | `scanpy` | 1.9.5 | Single-cell analysis |
+    | `anndata` | 0.9.2 | Annotated data structures |
+    | `scikit-learn` | 1.3.0 | Machine learning utilities |
+    | `shap` | ≥0.41.0 | Explainability framework |
+    | `umap-learn` | 0.5.4 | Dimensionality reduction |
+    | `tensorboard` | 2.14.0 | Training visualization |
+
+    <Tip>
+      If you encounter issues installing `torch-geometric`, follow the [PyG installation guide](https://pytorch-geometric.readthedocs.io/en/latest/install/installation.html) for your specific CUDA version before running `pip install -r requirements.txt`.
+    </Tip>
+  </Step>
+
+  <Step title="Place your datasets">
+    Download the datasets from the Zenodo repository (DOI: [10.5281/zenodo.17196578](https://doi.org/10.5281/zenodo.17196578)) and place them in the correct directories:
+
+    ```
+    HybridGnnRnn/
+    └── data/
+        ├── spatial_transcriptomics/   ← Kuppe et al. 2022 spatial data
+        └── temporal_sequences/        ← Elorbany et al. 2022 scRNA-seq data
+    ```
+
+    ```bash
+    mkdir -p data/spatial_transcriptomics
+    mkdir -p data/temporal_sequences
+    # Copy your downloaded files into the directories above
+    ```
+
+    <Warning>
+      The training scripts expect data files in these exact paths. If your files are elsewhere, update the `--data-path` argument in each training script or symlink the directories.
+    </Warning>
+
+    See the [Datasets](/datasets) page for full details on both datasets, including download instructions and expected file formats.
+  </Step>
+
+  <Step title="Train the GNN component">
+    Train the Graph Attention Network on spatial transcriptomics data. This produces spatial embeddings and saves model checkpoints to a timestamped results directory:
+
+    ```bash
+    python scripts/training/train_cardiomyocyte_enhanced.py
+    ```
+
+    Expected outcome: ~81 epochs (early stopped), **65.29% test accuracy** on 5-class cardiomyocyte subtype classification. Outputs are saved to `enhanced_results_YYYYMMDD_HHMMSS/`.
+  </Step>
+
+  <Step title="Train the RNN component">
+    Train the Bidirectional LSTM on temporal differentiation sequences. This produces temporal embeddings for use in hybrid fusion:
+
+    ```bash
+    python scripts/training/train_temporal_cardiac_rnn.py
+    ```
+
+    Expected outcome: ~28 epochs (early stopped), **96.88% test accuracy** on 4-class trajectory classification.
+  </Step>
+
+  <Step title="Train the hybrid ensemble">
+    Fuse GNN and RNN embeddings using the ensemble strategy. This requires both individual models to be trained first so their embeddings are saved to the `analysis/` directory. Run the hybrid model script directly:
+
+    ```bash
+    python src/models/hybrid_gnn_rnn_model.py
+    ```
+
+    Expected outcome: **96.67% test accuracy**, F1-score of 0.966, precision of 0.972, recall of 0.958.
+
+    <Note>
+      The hybrid training logic is implemented in `src/models/hybrid_gnn_rnn_model.py` via the `EmbeddingAligner`, `HybridGNNRNN`, and trainer classes. See the [fusion strategies guide](/architecture/fusion-strategies) for full usage.
+    </Note>
+  </Step>
+
+  <Step title="Run XAI analysis">
+    Generate SHAP-based feature importance scores and map top features to cardiac gene pathways:
+
+    ```bash
+    python scripts/xai/xai_real_data_analysis.py --embeddings-path analysis
+    ```
+
+    Results are saved to `results/xai_analysis/` and visualizations to `xai_visualizations/`.
+  </Step>
+</Steps>
+
+## What's next
 
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Model architecture" icon="brain" href="/architecture/overview">
+    Understand the GNN, BiLSTM, and three fusion strategies in detail.
+  </Card>
+  <Card title="Datasets" icon="database" href="/datasets">
+    Learn about the spatial and temporal datasets powering the model.
+  </Card>
+  <Card title="Training guide" icon="graduation-cap" href="/training/training-guide">
+    Configure hyperparameters, monitor training, and reproduce all results.
+  </Card>
+  <Card title="Explainable AI" icon="magnifying-glass" href="/xai/overview">
+    Interpret model predictions with SHAP and cardiac gene mapping.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

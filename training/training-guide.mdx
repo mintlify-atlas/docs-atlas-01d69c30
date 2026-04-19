@@ -1,0 +1,473 @@
+---
+title: "Training Guide: GNN, RNN, and Hybrid Ensemble"
+description: "Step-by-step instructions to train the spatial GNN, temporal BiLSTM RNN, and hybrid ensemble model with 5-fold cross-validation and Weights & Biases monitoring."
+---
+
+Training the Hybrid GNN-RNN follows a three-phase workflow: first the GNN learns spatial embeddings from 10X Genomics Visium tissue data, then the RNN learns temporal embeddings from scRNA-seq differentiation trajectories, and finally the hybrid ensemble fuses those embeddings to produce the best combined classifier. Each phase is covered below with the exact commands, hyperparameters from the source code, and guidance on where outputs are saved.
+
+<Note>
+Complete preprocessing must be run before training. See the [preprocessing guide](/training/preprocessing) to prepare both spatial and temporal datasets and ensure the cache file at `cache/improved_authentic_10x_processed.pkl` exists before starting Phase 1.
+</Note>
+
+## Prerequisites
+
+```bash
+# Install dependencies
+pip install torch>=2.1.0 torch-geometric>=2.4.0 scikit-learn>=1.3.0
+pip install scanpy>=1.9.0 statsmodels>=0.14.5 shap>=0.48.0
+pip install wandb matplotlib seaborn pandas numpy
+
+# Verify GPU availability (optional but recommended)
+python -c "import torch; print(torch.cuda.is_available())"
+
+# Login to Weights & Biases (optional)
+wandb login
+```
+
+<Warning>
+The RTX 5070 Ti used in development has CUDA kernel compatibility issues with PyTorch Geometric. If you encounter CUDA errors, the training scripts automatically fall back to CPU. Expect roughly 3–4× slower training on CPU.
+</Warning>
+
+---
+
+## Phase 1: GNN training
+
+The GNN component (`AdvancedCardiomyocyteGNN`) is trained on spatial transcriptomics data to classify tissue spots into five cardiomyocyte subtypes: Atrial Cardiomyocytes, Ventricular Cardiomyocytes, Pacemaker Cells, Conduction System Cells, and Immature Cardiomyocytes.
+
+<Steps>
+  <Step title="Verify the data cache">
+    The GNN trainer reads from `cache/improved_authentic_10x_processed.pkl`. Confirm it exists:
+
+    ```bash
+    ls -lh cache/improved_authentic_10x_processed.pkl
+    ```
+
+    If the file is missing, run the 10X data processing pipeline to generate it before continuing.
+  </Step>
+  <Step title="Run the enhanced GNN training script">
+    ```bash
+    python scripts/training/train_cardiomyocyte_enhanced.py
+    ```
+
+    The script initializes a Weights & Biases run, loads the cached graph data, trains the model, and saves results to a timestamped directory:
+
+    ```text
+    enhanced_results_YYYYMMDD_HHMMSS/
+    ├── confusion_matrix.png
+    ├── class_distribution.png
+    ├── training_curves.png
+    └── performance_report.md
+    ```
+  </Step>
+  <Step title="Monitor training progress">
+    Training curves and per-class metrics stream to your Weights & Biases project `enhanced-cardiomyocyte-gnn` in real time. The best model checkpoint is saved to `best_cardiomyocyte_model.pth` in the working directory.
+  </Step>
+</Steps>
+
+### GNN hyperparameters
+
+The default configuration is defined in `EnhancedCardiomyocyteTrainer.get_default_config()`:
+
+```python
+config = {
+    'device': 'cpu',
+    'hidden_dim': 128,
+    'dropout': 0.4,
+    'learning_rate': 0.001,
+    'weight_decay': 0.01,
+    'classifier_lr': 0.005,
+    'classifier_wd': 0.005,
+    'max_epochs': 400,
+    'patience': 60,
+    'train_ratio': 0.7,
+    'val_ratio': 0.15,
+    'grad_clip': 0.5,
+    'l2_reg': 0.0001,
+    'project_name': 'enhanced-cardiomyocyte-gnn',
+}
+```
+
+<AccordionGroup>
+  <Accordion title="Key hyperparameter explanations">
+
+    | Parameter | Value | Purpose |
+    |-----------|-------|---------|
+    | `hidden_dim` | 128 | Width of GNN hidden layers and output embedding dimension |
+    | `dropout` | 0.4 | Applied after each GAT layer to prevent overfitting on small dataset |
+    | `learning_rate` | 0.001 | Adam base learning rate for GNN parameters |
+    | `classifier_lr` | 0.005 | Separate, higher learning rate for the classification head |
+    | `weight_decay` | 0.01 | L2 regularization strength on GNN weights |
+    | `patience` | 60 | Early stopping: halt if validation accuracy does not improve for 60 epochs |
+    | `grad_clip` | 0.5 | Gradient clipping prevents exploding gradients in deep GAT layers |
+    | `l2_reg` | 0.0001 | Additional per-batch L2 penalty on graph convolution weights |
+
+  </Accordion>
+  <Accordion title="Expected training timeline and outputs">
+
+    **Training dynamics** (RTX 5070 Ti):
+    - Approximately 81 epochs before early stopping triggers
+    - ~1.5 hours total wall-clock time on GPU; ~4–5 hours on CPU
+
+    **Expected metrics at convergence:**
+    - Test accuracy: ~65.29%
+    - Best validation accuracy: ~69.88%
+
+    The GNN's relatively modest accuracy reflects the challenge of classifying spatially overlapping cardiomyocyte subtypes from 2,000 genes alone. Its value is in producing 128-dimensional spatial embeddings that complement the RNN in Phase 3.
+
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Phase 2: RNN training
+
+The BiLSTM RNN (`TemporalCardiacRNN`) is trained on temporal scRNA-seq sequences from GSE175634, classifying each sequence into one of four differentiation trajectories across 10 time steps.
+
+<Steps>
+  <Step title="Prepare the temporal data directory">
+    Place the GSE175634 data files in `data/GSE175634_temporal_data/`:
+
+    ```text
+    data/GSE175634_temporal_data/
+    ├── GSE175634_cell_metadata.tsv.gz
+    ├── GSE175634_cell_counts_sctransform.mtx.gz
+    ├── GSE175634_gene_indices_counts_sctransform.tsv.gz
+    └── GSE175634_cell_indices.tsv.gz
+    ```
+  </Step>
+  <Step title="Run the temporal RNN training script">
+    ```bash
+    python scripts/training/train_temporal_cardiac_rnn.py
+    ```
+
+    The script loads temporal data, initializes the BiLSTM model with the configuration below, trains with Weights & Biases tracking, evaluates on the test split, and saves all artifacts.
+  </Step>
+  <Step title="Review outputs">
+    Results are written to a timestamped directory and a JSON file:
+
+    ```text
+    temporal_rnn_visualizations_YYYYMMDD_HHMMSS/
+    ├── 01_training_curves.png
+    ├── 02_confusion_matrix.png
+    ├── 03_class_performance.png
+    ├── 04_temporal_analysis.png
+    └── performance_summary.txt
+
+    temporal_cardiac_rnn_results_YYYYMMDD_HHMMSS.json
+    ```
+  </Step>
+</Steps>
+
+### RNN hyperparameters
+
+The configuration is defined in `train_temporal_cardiac_rnn.py`:
+
+```python
+config = {
+    'batch_size': 16,
+    'learning_rate': 1e-3,
+    'weight_decay': 1e-3,
+    'num_epochs': 30,
+    'patience': 8,
+    'gradient_clip': 0.5,
+    'use_focal_loss': True,
+    'focal_alpha': 1.0,
+    'focal_gamma': 3.0,
+    'use_class_weights': True,
+    'lr_scheduler': {
+        'type': 'ReduceLROnPlateau',
+        'factor': 0.3,
+        'patience': 4,
+        'min_lr': 1e-7
+    },
+    'device': 'cpu',
+}
+```
+
+The model is initialized with:
+
+```python
+model = create_temporal_cardiac_rnn(
+    input_size=data_info['input_size'],  # Feature dimension after preprocessing
+    num_classes=data_info['n_classes'],  # 4 differentiation trajectories
+    hidden_size=256,
+    num_layers=3,
+    dropout=0.5
+)
+```
+
+<AccordionGroup>
+  <Accordion title="Key hyperparameter explanations">
+
+    | Parameter | Value | Purpose |
+    |-----------|-------|---------|
+    | `hidden_size` | 256 | BiLSTM hidden state width per direction (512 effective, bidirectional) |
+    | `num_layers` | 3 | Depth of stacked BiLSTM layers |
+    | `dropout` | 0.5 | Applied between BiLSTM layers; higher than GNN due to temporal redundancy |
+    | `use_focal_loss` | True | Focal loss down-weights easy samples to focus on class boundaries |
+    | `focal_gamma` | 3.0 | Focusing parameter; higher values increase emphasis on hard examples |
+    | `gradient_clip` | 0.5 | Clips gradient norm to prevent LSTM vanishing/exploding gradients |
+    | `patience` | 8 | Aggressive early stopping given the RNN converges in ~28 epochs |
+    | `lr_scheduler.factor` | 0.3 | LR is reduced by 70% when validation loss plateaus |
+
+  </Accordion>
+  <Accordion title="Expected training timeline and outputs">
+
+    **Training dynamics:**
+    - Best epoch: typically epoch 27 of 30
+    - ~25 minutes on GPU; ~90 minutes on CPU
+    - Validation loss at convergence: ~0.099
+
+    **Expected metrics:**
+    - Test accuracy: ~96.88%
+    - Best validation accuracy: ~96.88%
+    - Final train-val gap: ~3.12% (minimal overfitting)
+
+  </Accordion>
+  <Accordion title="Wandb project name">
+    The RNN logs to the `temporal-cardiac-rnn` project in Weights & Biases. Each run is tagged with `["temporal", "cardiac", "rnn", "cardiomyocyte", "differentiation"]`. The run URL is printed at the end of training.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Phase 3: Hybrid ensemble training
+
+With both models trained and their embedding weights saved, the hybrid ensemble combines the 128-dimensional GNN embeddings with the 512-dimensional RNN embeddings via three fusion strategies.
+
+<Tabs>
+  <Tab title="Ensemble fusion (recommended)">
+    The ensemble (late fusion) strategy trains independent classification heads for each modality and combines their probability outputs via learned weights. This approach achieved the best overall performance.
+
+    ```python
+    class EnsembleFusion(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.gnn_classifier = nn.Linear(128, num_classes)
+            self.rnn_classifier = nn.Linear(512, num_classes)
+            # Learned weights: GNN=0.3, RNN=0.7 (initialized)
+            self.weight_gnn = nn.Parameter(torch.tensor(0.3))
+            self.weight_rnn = nn.Parameter(torch.tensor(0.7))
+
+        def forward(self, gnn_emb, rnn_emb):
+            gnn_logits = self.gnn_classifier(gnn_emb)
+            rnn_logits = self.rnn_classifier(rnn_emb)
+            return self.weight_gnn * gnn_logits + self.weight_rnn * rnn_logits
+    ```
+
+    **Result: 96.67% test accuracy, 96.61% macro F1**
+  </Tab>
+  <Tab title="Concatenation fusion">
+    The concatenation (early fusion) strategy merges embeddings before classification by passing the 640-dimensional concatenated vector through a shared MLP.
+
+    ```python
+    class ConcatenationFusion(nn.Module):
+        def __init__(self, gnn_dim=128, rnn_dim=512):
+            super().__init__()
+            self.fusion = nn.Sequential(
+                nn.Linear(gnn_dim + rnn_dim, 256),  # 640 → 256
+                nn.ReLU(),
+                nn.Dropout(0.3),
+                nn.Linear(256, 128),
+                nn.ReLU(),
+                nn.Linear(128, num_classes)
+            )
+
+        def forward(self, gnn_emb, rnn_emb):
+            combined = torch.cat([gnn_emb, rnn_emb], dim=-1)
+            return self.fusion(combined)
+    ```
+
+    **Result: 80.00% test accuracy, 79.11% macro F1**
+  </Tab>
+  <Tab title="Attention fusion">
+    The attention (dynamic) fusion uses multi-head attention to learn which modality to weight more heavily for each input sample.
+
+    ```python
+    class AttentionFusion(nn.Module):
+        def __init__(self, gnn_dim=128, rnn_dim=512):
+            super().__init__()
+            self.gnn_transform = nn.Linear(gnn_dim, 256)
+            self.rnn_transform = nn.Linear(rnn_dim, 256)
+            self.attention = nn.MultiheadAttention(256, num_heads=8)
+            self.classifier = nn.Linear(256, num_classes)
+
+        def forward(self, gnn_emb, rnn_emb):
+            gnn_proj = self.gnn_transform(gnn_emb).unsqueeze(0)
+            rnn_proj = self.rnn_transform(rnn_emb).unsqueeze(0)
+            attended, _ = self.attention(gnn_proj, rnn_proj, rnn_proj)
+            return self.classifier(attended.squeeze(0))
+    ```
+
+    **Result: 86.67% test accuracy, 86.67% macro F1**
+  </Tab>
+</Tabs>
+
+### Hybrid training protocol
+
+<Steps>
+  <Step title="Align GNN and RNN sample spaces">
+    The two models were trained on datasets with different sample counts. Before hybrid training, samples are carefully matched so that each training example has both a GNN embedding and an RNN embedding for the same biological condition.
+  </Step>
+  <Step title="Run 5-fold stratified cross-validation">
+    ```python
+    from sklearn.model_selection import StratifiedKFold
+
+    kfold = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+
+    for fold, (train_idx, val_idx) in enumerate(kfold.split(gnn_embeddings, labels)):
+        model, metrics = train_fold(train_idx, val_idx, fusion_strategy='ensemble')
+        fold_results['val_accuracies'].append(metrics['val_accuracy'])
+    ```
+
+    Cross-validation results (ensemble strategy):
+
+    | Metric | Mean | Std Dev |
+    |--------|------|---------|
+    | Accuracy | 88.4% | ±4.2% |
+    | F1-Score | 96.45% | ±0.52% |
+    | Precision | 96.52% | ±0.48% |
+    | Recall | 96.38% | ±0.51% |
+
+  </Step>
+  <Step title="Configure the hybrid optimizer">
+    ```python
+    TRAINING_CONFIG = {
+        'batch_size': 32,
+        'learning_rate': 0.001,
+        'weight_decay': 1e-4,
+        'epochs': 100,
+        'patience': 15,
+        'scheduler': 'ReduceLROnPlateau',
+        'optimizer': 'AdamW',
+        'loss_function': 'FocalLoss',
+        'alpha': 0.25,
+        'gamma': 2.0
+    }
+    ```
+  </Step>
+  <Step title="Train and evaluate all three fusion strategies">
+    Train each fusion strategy separately to compare performance. The best checkpoint for each strategy is saved to `results/` by default.
+
+    ```bash
+    # Expected output directory structure
+    results/
+    ├── hybrid_ensemble_best.pth
+    ├── hybrid_concatenation_best.pth
+    ├── hybrid_attention_best.pth
+    └── fusion_comparison.json
+    ```
+  </Step>
+</Steps>
+
+### Overfitting detection
+
+The `AdvancedValidationFramework` computes overfitting indicators after each fold:
+
+```python
+def analyze_overfitting_patterns(fold_results):
+    train_accs = np.array(fold_results['train_accuracies'])
+    val_accs   = np.array(fold_results['val_accuracies'])
+
+    gap_mean = np.mean(train_accs - val_accs)
+    gap_std  = np.std(train_accs - val_accs)
+    val_std  = np.std(val_accs)
+
+    overfitting_risk = 'High' if gap_mean > 10 or val_std > 5 else 'Low'
+    return {
+        'train_val_gap_mean': gap_mean,
+        'train_val_gap_std': gap_std,
+        'validation_std': val_std,
+        'overfitting_risk': overfitting_risk
+    }
+```
+
+<Tip>
+If `overfitting_risk` is `'High'`, increase `dropout` to 0.5, reduce `hidden_dim` to 64, or add more aggressive `weight_decay`. The small dataset size (159 fused samples) makes the hybrid model more prone to overfitting than the individual GNN and RNN trained on their own larger datasets.
+</Tip>
+
+---
+
+## Monitoring and experiment tracking
+
+Both training scripts integrate Weights & Biases for real-time monitoring.
+
+<Tabs>
+  <Tab title="Weights & Biases">
+    Metrics logged per epoch:
+
+    ```python
+    wandb.log({
+        "epoch": epoch,
+        "train_loss": train_loss,
+        "val_loss": val_loss,
+        "train_accuracy": train_acc,
+        "val_accuracy": val_acc,
+        "learning_rate": current_lr
+    })
+    ```
+
+    After training, the summary captures:
+
+    ```python
+    wandb.summary.update({
+        "final_test_accuracy": eval_results['test_accuracy'],
+        "best_val_accuracy": results['best_val_acc'],
+        "model_parameters": model_info['trainable_parameters'],
+        "training_epochs": len(results['train_losses']),
+        "overfitting_gap": final_gap,
+    })
+    ```
+
+    | Project name | Component |
+    |---|---|
+    | `enhanced-cardiomyocyte-gnn` | GNN (Phase 1) |
+    | `temporal-cardiac-rnn` | RNN (Phase 2) |
+  </Tab>
+  <Tab title="TensorBoard">
+    If you prefer TensorBoard, add a `SummaryWriter` to the trainer:
+
+    ```python
+    from torch.utils.tensorboard import SummaryWriter
+
+    writer = SummaryWriter(log_dir=f"runs/{experiment_name}")
+    writer.add_scalar("Loss/train", train_loss, epoch)
+    writer.add_scalar("Loss/val", val_loss, epoch)
+    writer.add_scalar("Accuracy/train", train_acc, epoch)
+    writer.add_scalar("Accuracy/val", val_acc, epoch)
+    writer.close()
+    ```
+
+    Launch the TensorBoard server:
+
+    ```bash
+    tensorboard --logdir runs/ --port 6006
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Expected outputs summary
+
+After completing all three phases, your working directory will contain:
+
+```text
+best_cardiomyocyte_model.pth              # GNN checkpoint
+temporal_cardiac_rnn_results_*.json       # RNN training results
+temporal_rnn_visualizations_*/            # RNN visualizations
+enhanced_results_*/                       # GNN visualizations
+results/
+├── hybrid_ensemble_best.pth
+├── hybrid_concatenation_best.pth
+└── fusion_comparison.json
+```
+
+<CardGroup cols={2}>
+  <Card title="Preprocessing" icon="filter" href="/training/preprocessing">
+    Review the QC filtering and normalization steps run before training.
+  </Card>
+  <Card title="Results" icon="chart-bar" href="/training/results">
+    See the full performance tables and per-class metrics for all models.
+  </Card>
+</CardGroup>

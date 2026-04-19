@@ -1,0 +1,195 @@
+---
+title: "Datasets: Spatial transcriptomics and temporal scRNA-seq"
+description: "Details on the two datasets powering Hybrid GNN-RNN — spatial transcriptomics from Kuppe et al. 2022 and temporal scRNA-seq from Elorbany et al. 2022."
+---
+
+Hybrid GNN-RNN is trained on two complementary datasets that together capture both the spatial organization of cardiac tissue and the temporal progression of cardiomyocyte differentiation. The spatial dataset provides a snapshot of gene expression across tissue space, while the temporal dataset records how gene expression evolves through discrete differentiation stages. Both datasets are publicly available and archived together on Zenodo.
+
+<Info>
+  All datasets used in this project are available from the Zenodo repository at DOI [10.5281/zenodo.17196578](https://doi.org/10.5281/zenodo.17196578). Download the archive and extract it into the `data/` directory of the repository before training.
+</Info>
+
+## Dataset 1: Spatial transcriptomics
+
+**Human Myocardial Infarction Spatial Transcriptomics**
+
+This dataset provides the spatial training signal for the GNN component. It maps gene expression across cardiac tissue sections from patients with myocardial infarction, preserving the spatial coordinates of each measurement so the GNN can learn how neighboring tissue spots relate to one another.
+
+| Property | Value |
+|----------|-------|
+| **Source** | Kuppe et al. (2022), *Nature* |
+| **Technology** | 10X Genomics Visium Spatial Gene Expression |
+| **Tissue** | Human cardiac tissue, myocardial infarction patients |
+| **Samples** | 752 tissue spots with spatial coordinates |
+| **Features** | 2,000 highly variable genes per spot |
+| **Spatial resolution** | ~55 μm spot diameter |
+| **Classes** | 5 cardiomyocyte subtypes |
+| **DOI** | [10.1038/s41586-022-05060-x](https://doi.org/10.1038/s41586-022-05060-x) |
+
+Each tissue spot is a node in the spatial graph. Edges are constructed using k-nearest neighbors (k=6) in Euclidean space, weighted by inverse distance. This graph structure is what allows the GNN to aggregate information from neighboring spots and learn spatially-aware embeddings.
+
+<Note>
+  While the original research goal included spatial epigenomics, the current implementation uses spatial transcriptomics only. The spatial context provided by Visium coordinates still delivers rich multimodal signal through the combination of spatial position and gene expression.
+</Note>
+
+### Spatial data preprocessing
+
+Raw counts are processed through a standard single-cell quality control and normalization pipeline before graph construction:
+
+**Quality control filters applied:**
+
+- Spots with fewer than 500 detected genes are removed
+- Genes expressed in fewer than 10 spots are removed
+- Spots with more than 20% mitochondrial gene content are removed
+
+**Normalization pipeline:**
+
+```python
+import scanpy as sc
+
+# Total count normalization to 10,000 counts per spot
+sc.pp.normalize_total(adata, target_sum=1e4)
+
+# Log transformation
+sc.pp.log1p(adata)
+
+# Select top 2,000 highly variable genes
+sc.pp.highly_variable_genes(adata, n_top_genes=2000, flavor='seurat_v3')
+
+# Z-score standardization, capped at 10
+sc.pp.scale(adata, max_value=10)
+```
+
+**Spatial graph construction:**
+
+```python
+from sklearn.neighbors import NearestNeighbors
+
+# Build k=6 spatial neighbor graph
+nbrs = NearestNeighbors(n_neighbors=6, algorithm='ball_tree')
+nbrs.fit(spatial_coordinates)
+distances, indices = nbrs.kneighbors(spatial_coordinates)
+
+# Edge weights: inverse distance
+edge_weights = 1.0 / (distances + 1e-6)
+```
+
+---
+
+## Dataset 2: Temporal gene expression
+
+**Human Cardiomyocyte Differentiation Time Series**
+
+This dataset provides the temporal training signal for the RNN component. It tracks gene expression in iPSC-derived cardiomyocytes across 10 discrete time points as cells progress through differentiation — capturing the dynamic gene regulatory changes that define each trajectory.
+
+| Property | Value |
+|----------|-------|
+| **Source** | Elorbany et al. (2022), *PLoS Genetics* |
+| **Technology** | Single-cell RNA sequencing (scRNA-seq) |
+| **System** | Human iPSC-derived cardiomyocyte differentiation |
+| **Samples** | 800 temporal samples (200 per trajectory) |
+| **Time points** | 10 sequential stages |
+| **Features** | 2,000 highly variable genes |
+| **Trajectories** | 4 distinct differentiation pathways |
+| **DOI** | [10.1371/journal.pgen.1009666](https://doi.org/10.1371/journal.pgen.1009666) |
+
+Each sample is a sequence of 10 gene expression vectors representing one differentiation trajectory. The BiLSTM RNN reads these sequences in both directions and uses a temporal attention mechanism to weight the most informative time points for classification.
+
+### Temporal data preprocessing
+
+**Quality control filters applied:**
+
+- Cells with fewer than 1,000 detected genes are removed
+- Genes expressed in fewer than 50 cells are removed
+- Computational doublet detection and removal
+- Cell cycle scoring to account for cell cycle effects
+
+**Trajectory reconstruction:**
+
+```python
+import scanpy as sc
+
+# Diffusion pseudotime for trajectory ordering
+sc.tl.diffmap(adata, n_comps=15)
+sc.tl.dpt(adata, n_dcs=10)
+```
+
+**Temporal sequence construction:**
+
+```python
+sequences = []
+for trajectory in differentiation_paths:
+    sequence = construct_temporal_sequence(
+        data=trajectory_data,
+        time_points=10,
+        genes=highly_variable_genes,
+        interpolation='linear'
+    )
+    sequences.append(sequence)
+```
+
+**Feature engineering applied to temporal data:**
+
+- Gene expression smoothing via moving average across time points
+- Differential expression analysis to identify trajectory-specific markers
+- RNA velocity estimation for trajectory inference
+- Diffusion pseudotime calculation for temporal ordering
+
+---
+
+## Data integration strategy
+
+The two datasets are processed independently through their respective preprocessing pipelines, then their learned representations are fused at the embedding level — not at the raw data level. This design avoids the alignment challenges that arise from trying to directly combine spatial and temporal measurements.
+
+```
+Spatial transcriptomics data
+    └── GNN preprocessing → Graph construction → GAT → 128-dim spatial embeddings
+                                                                        ↓
+                                                               Fusion layer → Classification
+                                                                        ↑
+Temporal scRNA-seq data
+    └── RNN preprocessing → Sequence construction → BiLSTM → 512-dim temporal embeddings
+```
+
+The ensemble fusion strategy — which achieves the best performance — trains separate classifiers on each embedding type and combines their predictions using learned scalar weights (0.3 for GNN, 0.7 for RNN).
+
+**Scaling applied before fusion:**
+
+```python
+from sklearn.preprocessing import StandardScaler, MinMaxScaler
+
+# Z-score normalization for GNN embeddings
+scaler_gnn = StandardScaler()
+gnn_embeddings_scaled = scaler_gnn.fit_transform(gnn_embeddings)
+
+# Min-max scaling for RNN embeddings
+scaler_rnn = MinMaxScaler()
+rnn_embeddings_scaled = scaler_rnn.fit_transform(rnn_embeddings)
+```
+
+---
+
+## Data directory structure
+
+After downloading from Zenodo and extracting, your `data/` directory should look like this:
+
+```
+HybridGnnRnn/
+└── data/
+    ├── spatial_transcriptomics/
+    │   └── # Kuppe et al. 2022 Visium files (.h5ad or raw count matrices)
+    └── temporal_sequences/
+        └── # Elorbany et al. 2022 scRNA-seq files (.h5ad or count matrices)
+```
+
+<Warning>
+  Training scripts expect data to be located at `data/spatial_transcriptomics/` and `data/temporal_sequences/` relative to the repository root. Placing data elsewhere will cause file-not-found errors unless you modify the data path arguments in each script.
+</Warning>
+
+## References
+
+1. Kuppe, C., et al. (2022). Spatial multi-omic map of human myocardial infarction. *Nature*, 608, 766–777. DOI: [10.1038/s41586-022-05060-x](https://doi.org/10.1038/s41586-022-05060-x)
+
+2. Elorbany, R., et al. (2022). Single-cell sequencing reveals lineage-specific dynamic genetic regulation of gene expression during human cardiomyocyte differentiation. *PLoS Genetics*, 18(1). DOI: [10.1371/journal.pgen.1009666](https://doi.org/10.1371/journal.pgen.1009666)
+
+3. Dataset archive: DOI [10.5281/zenodo.17196578](https://doi.org/10.5281/zenodo.17196578)

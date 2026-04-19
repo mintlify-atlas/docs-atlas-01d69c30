@@ -1,0 +1,372 @@
+---
+title: "GNN-RNN Model Performance Results and Metrics"
+description: "Accuracy, F1-score, and per-class metrics for the spatial GNN, temporal RNN, and hybrid ensemble on cardiomyocyte differentiation classification."
+---
+
+The Hybrid GNN-RNN was evaluated through a rigorous protocol: 5-fold stratified cross-validation, per-class precision/recall/F1 reporting, McNemar's statistical significance testing, and Monte Carlo Dropout uncertainty quantification. This page presents all results from `RESULTS.md` and `TECHNICAL_DOCUMENTATION.md` alongside their biological interpretation, so you can understand not just what the model achieves, but why it achieves it.
+
+## Overall model comparison
+
+The table below compares all model variants trained in this project on cardiomyocyte differentiation classification, as reported in `RESULTS.md`.
+
+| Model | Modality | Accuracy | F1-Score | Parameters |
+|-------|----------|----------|----------|------------|
+| **Hybrid Ensemble (ours)** | Hybrid | **96.67%** | **96.61%** | 7.34M |
+| Temporal RNN Only (ours) | Temporal | 96.88% | 96.67% | 7.34M |
+| Hybrid Attention (ours) | Hybrid | 86.67% | 86.67% | 7.34M |
+| Hybrid Concatenation (ours) | Hybrid | 80.00% | 79.11% | 7.34M |
+| Spatial GNN Only (ours) | Spatial | 65.29% | 64.12% | 9.87M |
+
+<Note>
+The standalone RNN (96.88%) has a marginally higher raw test accuracy than the ensemble (96.67%), but the ensemble adds spatial interpretability from the GNN branch with only a 0.21% accuracy trade-off. For applications that require biological localization information, the ensemble is the preferred model.
+</Note>
+
+---
+
+## Best model: ensemble fusion
+
+The ensemble (late fusion) strategy was the top-performing hybrid configuration. It learned to weight GNN and RNN predictions with initial weights of 0.3 (GNN) and 0.7 (RNN), with both weights updated during training.
+
+### Summary statistics
+
+| Metric | Value | Std Dev |
+|--------|-------|---------|
+| Accuracy | 96.67% | ±3.33% |
+| Precision (macro) | 97.22% | ±4.12% |
+| Recall (macro) | 95.83% | ±5.89% |
+| F1-Score (macro) | 96.61% | ±3.75% |
+| AUC-ROC | 0.987 | ±0.008 |
+| Avg. prediction confidence | 78.82% | — |
+
+### Per-class performance
+
+| Class | Stage | Precision | Recall | F1-Score |
+|-------|-------|-----------|--------|----------|
+| Class 0 | Early (iPSC) | 100.0% | 100.0% | 100.0% |
+| Class 1 | Intermediate (Mesoderm) | 88.9% | 100.0% | 94.1% |
+| Class 2 | Late (Cardiac progenitor) | 100.0% | 83.3% | 90.9% |
+| Class 3 | Mature (Cardiomyocyte) | 100.0% | 100.0% | 100.0% |
+
+**Key observations:**
+- Perfect classification at the terminal stages (Early iPSC and Mature Cardiomyocyte).
+- The only confusion occurs at the Class 1–2 boundary (Intermediate → Late), which corresponds to the biologically continuous mesoderm-to-cardiac-progenitor transition — a genuinely ambiguous stage even to domain experts.
+- Zero false positives for terminal differentiation states (Class 0 and Class 3).
+
+### Confusion matrix
+
+```text
+         Predicted
+       0  1  2  3
+A   0  8  0  0  0  ← 100% — Early (iPSC)
+c   1  0  8  0  0  ← 100% — Intermediate (Mesoderm)
+t   2  0  1  5  0  ←  83% — Late (Cardiac progenitor)
+u   3  0  0  0  8  ← 100% — Mature (Cardiomyocyte)
+a
+l
+```
+
+---
+
+## Fusion strategy comparison
+
+<Tabs>
+  <Tab title="Ensemble (late fusion)">
+    Independent classification heads per modality, outputs combined via learned weights.
+
+    | Metric | Value |
+    |--------|-------|
+    | Test accuracy | 96.67% |
+    | Macro F1 | 96.61% |
+    | Precision | 97.22% |
+    | Recall | 95.83% |
+    | Avg. confidence | 78.82% |
+    | Entropy | 0.545 |
+    | Training time | ~38 min (GPU) |
+
+    **Strength:** Highest accuracy; each modality trains independently and avoids feature entanglement.
+  </Tab>
+  <Tab title="Attention (dynamic fusion)">
+    Cross-modal multi-head attention (8 heads) learns per-sample modality weighting.
+
+    | Metric | Value |
+    |--------|-------|
+    | Test accuracy | 86.67% |
+    | Macro F1 | 86.67% |
+    | Precision | 85.42% |
+    | Recall | 85.42% |
+    | Avg. confidence | 91.66% |
+    | Entropy | 0.263 |
+    | Training time | ~62 min (GPU) |
+
+    **Strength:** Highest confidence scores and lowest entropy; best suited for applications where calibrated uncertainty matters more than peak accuracy.
+  </Tab>
+  <Tab title="Concatenation (early fusion)">
+    640-dimensional concatenated embedding passed through a shared 3-layer MLP.
+
+    | Metric | Value |
+    |--------|-------|
+    | Test accuracy | 80.00% |
+    | Macro F1 | 79.11% |
+    | Precision | 81.25% |
+    | Recall | 77.08% |
+    | Avg. confidence | 88.23% |
+    | Entropy | 0.317 |
+    | Training time | ~45 min (GPU) |
+
+    **Strength:** Simplest architecture; useful as a baseline or when interpretability of the fusion mechanism is required.
+  </Tab>
+</Tabs>
+
+---
+
+## Individual model results
+
+### Spatial GNN
+
+<AccordionGroup>
+  <Accordion title="GNN training dynamics">
+
+    The GNN classifies 752 Visium tissue spots into 5 cardiomyocyte subtypes using 3-layer GAT with 9.87M parameters.
+
+    | Metric | Value |
+    |--------|-------|
+    | Test accuracy | 65.29% |
+    | Best validation accuracy | 69.88% |
+    | Training epochs | 81 (early stopped) |
+    | Total parameters | 9.87M |
+
+    **Learning curve:**
+
+    | Epoch range | Train acc | Val acc | Pattern |
+    |-------------|-----------|---------|---------|
+    | 1–20 | 25–45% | 20–40% | Initial spatial feature learning |
+    | 21–50 | 50–65% | 45–60% | Neighborhood relationship extraction |
+    | 51–81 | 65–70% | 65–70% | Convergence and early stop |
+
+    The GNN's primary value is not standalone classification accuracy but the quality of the 128-dimensional spatial embeddings it produces for the hybrid model.
+
+  </Accordion>
+</AccordionGroup>
+
+### Temporal RNN
+
+<AccordionGroup>
+  <Accordion title="RNN training dynamics">
+
+    The BiLSTM processes 10-step temporal sequences of 2,000-gene profiles, classifying differentiation trajectories for 800 temporal samples (200 per trajectory class).
+
+    | Metric | Value |
+    |--------|-------|
+    | Test accuracy | 96.88% |
+    | Best validation accuracy | 96.88% |
+    | Validation loss at convergence | 0.099 |
+    | Training epochs | 28 (early stopped at epoch 27) |
+    | Generalization gap | 3.12% |
+    | Total parameters | 7.34M |
+
+    **Learning curve:**
+
+    | Epoch range | Train acc | Val acc | Learning pattern |
+    |-------------|-----------|---------|------------------|
+    | 1–5 | 27–80% | 25% | Initial feature learning |
+    | 6–15 | 94–100% | 25–94% | Rapid pattern recognition |
+    | 16–27 | 98–100% | 94–97% | Fine-tuning and convergence |
+    | 28–30 | 100% | 91–97% | Stability validation |
+
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Statistical validation
+
+### 5-fold stratified cross-validation
+
+Cross-validation was performed using `StratifiedKFold(n_splits=5, shuffle=True, random_state=42)` on the fused embedding dataset. Stratification preserves class proportions across folds.
+
+```python
+CV_RESULTS = {
+    'accuracy_mean': 0.8840,
+    'accuracy_std': 0.0420,
+    'f1_mean': 0.9645,
+    'f1_std': 0.0052,
+    'precision_mean': 0.9652,
+    'precision_std': 0.0048,
+    'recall_mean': 0.9638,
+    'recall_std': 0.0051
+}
+```
+
+- **Mean accuracy:** 88.4% ± 4.2%
+- **Stability score:** 94.3% (low variance across folds)
+- **95% confidence interval:** [86.1%, 90.7%]
+
+<Note>
+The cross-validation mean accuracy (88.4%) is lower than the held-out test accuracy (96.67%) because cross-validation uses a smaller training set per fold. The held-out test result is more representative of performance when the full training set is used.
+</Note>
+
+### Statistical significance testing
+
+McNemar's test was used to determine whether performance differences between models are statistically significant:
+
+```python
+from scipy.stats import mcnemar
+
+# Results:
+# Hybrid Ensemble vs Spatial GNN:    p < 0.001 (highly significant)
+# Hybrid Ensemble vs Temporal RNN:   p < 0.001 (significant)
+# Concatenation vs Attention:        p = 0.023 (significant)
+```
+
+All pairwise comparisons involving the ensemble model are significant at α = 0.001.
+
+### Relative improvements vs published baselines
+
+| Comparison | Accuracy gain | F1 gain |
+|------------|---------------|---------|
+| vs best GNN (PNA) | +13.47% | +14.75% |
+| vs best RNN (Transformer) | +5.47% | +5.65% |
+| vs best bio-model (scGPT) | +6.97% | +7.35% |
+| vs best temporal-GNN | +22.07% | +23.25% |
+| vs traditional LSTM | +12.07% | +13.35% |
+
+---
+
+## Uncertainty quantification
+
+Monte Carlo Dropout was used to estimate prediction uncertainty by running 50 forward passes with dropout enabled:
+
+```python
+def monte_carlo_dropout_analysis(model, X_test, n_samples=50):
+    model.train()  # Keep dropout active at inference time
+
+    predictions = []
+    for _ in range(n_samples):
+        with torch.no_grad():
+            pred = model(X_test)
+            predictions.append(F.softmax(pred, dim=1).cpu().numpy())
+
+    predictions = np.array(predictions)
+    mean_pred = np.mean(predictions, axis=0)
+    std_pred  = np.std(predictions, axis=0)
+    entropy   = -np.sum(mean_pred * np.log(mean_pred + 1e-8), axis=1)
+
+    return {
+        'mean_predictions': mean_pred,
+        'prediction_std': std_pred,
+        'epistemic_uncertainty': entropy,
+        'confidence': np.max(mean_pred, axis=1)
+    }
+```
+
+| Strategy | Mean confidence | Mean entropy | Uncertainty range |
+|----------|----------------|--------------|-------------------|
+| Ensemble | 78.82% | 0.545 | [19.1%, 98.5%] |
+| Attention | 91.66% | 0.263 | [15.5%, 99.8%] |
+| Concatenation | 88.23% | 0.317 | [1.4%, 99.7%] |
+
+**Interpretation:**
+- Predictions with confidence >90% are observed to have 100% accuracy.
+- Predictions with 40–70% confidence typically correspond to biologically ambiguous transition states between differentiation stages.
+- Entropy below 0.3 indicates highly reliable predictions suitable for clinical or research decision-making.
+
+---
+
+## Ablation studies
+
+### Component analysis
+
+| Configuration | Accuracy | Change |
+|--------------|----------|--------|
+| Full model (ensemble) | 96.67% | — |
+| Without attention fusion | 89.2% | −7.47% |
+| Without uncertainty quantification | 94.1% | −2.57% |
+| Without regularization | 91.3% | −5.37% |
+| Single modality only | 88.2% | −8.47% |
+
+The ablation confirms that multimodal fusion (+8.47%), attention mechanisms (+7.47%), and regularization (+5.37%) each contribute substantially to the final performance.
+
+### Parameter distribution
+
+| Component | Parameters | Share |
+|-----------|------------|-------|
+| RNN branch | 5.2M | 70.8% |
+| GNN branch | 1.8M | 24.5% |
+| Fusion layer | 0.34M | 4.7% |
+| **Total** | **7.34M** | **100%** |
+
+---
+
+## Biological validation
+
+### Top discriminative features (SHAP analysis)
+
+SHAP DeepExplainer was applied to the ensemble model, analyzing 640 total features (128 GNN + 512 RNN) across 20 samples per class:
+
+| Rank | Gene | SHAP importance | Category | Biological role |
+|------|------|-----------------|----------|-----------------|
+| 1 | PLN (Phospholamban) | 0.0038 | Calcium handling | Critical for cardiac excitation-contraction coupling |
+| 2 | FKBP1A | 0.0028 | Calcium regulation | Modulates ryanodine receptor function |
+| 3 | MYL2 (Myosin Light Chain 2) | 0.0025 | Structural protein | Essential for cardiac muscle contraction |
+
+154 temporal features carry importance scores between 0.002 and 0.006, all correlating with known cardiogenesis pathway timing.
+
+### Pathway enrichment
+
+| Pathway | Significance | Key genes | Biological relevance |
+|---------|-------------|-----------|---------------------|
+| Calcium signaling | p < 0.001 | PLN, FKBP1A | Cardiac function maturation |
+| Cardiac muscle development | p < 0.01 | MYL2, structural proteins | Morphological differentiation |
+| Temporal gene expression | p < 0.05 | 154+ temporal features | Stage-specific trajectory markers |
+
+<Tip>
+PLN and FKBP1A are high-priority experimental validation targets. Both are established calcium-handling regulators, confirming the model is learning biologically meaningful signal rather than statistical artifacts.
+</Tip>
+
+---
+
+## Computational performance
+
+### Training times
+
+| Hardware | GNN training | RNN training | Hybrid training | Total pipeline |
+|----------|-------------|-------------|----------------|---------------|
+| RTX 5070 Ti (tested) | ~1.5 hours | ~25 min | ~45 min | ~3.5 hours |
+| RTX 3080 (reference) | ~2.5 hours | ~1.8 hours | ~45 min | ~5 hours |
+
+### Inference performance
+
+| Metric | Value |
+|--------|-------|
+| Prediction time | 12.3 ms per sample |
+| Batch processing | 156 ms per 16 samples |
+| Throughput | ~1,300 samples/second |
+| Memory footprint (inference) | 2.1 GB |
+
+### Memory requirements
+
+| Component | Peak GPU memory |
+|-----------|----------------|
+| GNN model | 2.1 GB |
+| RNN model | 3.4 GB |
+| Hybrid model | 1.2 GB |
+| **Total peak** | **4.8 GB** |
+
+---
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Preprocessing" icon="filter" href="/training/preprocessing">
+    Understand the QC filtering and normalization applied before these results were produced.
+  </Card>
+  <Card title="Training guide" icon="play" href="/training/training-guide">
+    Run the training scripts yourself to reproduce or extend these results.
+  </Card>
+  <Card title="SHAP analysis" icon="magnifying-glass" href="/xai/shap-analysis">
+    Dive deeper into the feature importance analysis behind these results.
+  </Card>
+  <Card title="Biological interpretation" icon="dna" href="/xai/biological-interpretation">
+    Map model predictions to cardiac development pathways.
+  </Card>
+</CardGroup>

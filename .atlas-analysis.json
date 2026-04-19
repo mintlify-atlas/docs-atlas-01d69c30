@@ -1,0 +1,77 @@
+{
+  "projectType": "ai-ml",
+  "projectName": "Hybrid GNN-RNN",
+  "projectDescription": "A deep learning framework combining Graph Neural Networks and Recurrent Neural Networks for predicting cardiomyocyte differentiation trajectories from spatial transcriptomics and temporal gene expression data.",
+  "theme": "palm",
+  "primaryColor": "#94cb04",
+  "lightColor": "#545454",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "datasets"
+            ]
+          },
+          {
+            "group": "Model Architecture",
+            "pages": [
+              "architecture/overview",
+              "architecture/gnn-component",
+              "architecture/rnn-component",
+              "architecture/fusion-strategies"
+            ]
+          },
+          {
+            "group": "Training & Evaluation",
+            "pages": [
+              "training/preprocessing",
+              "training/training-guide",
+              "training/results"
+            ]
+          },
+          {
+            "group": "Explainable AI",
+            "pages": [
+              "xai/overview",
+              "xai/shap-analysis",
+              "xai/biological-interpretation"
+            ]
+          },
+          {
+            "group": "Contributing",
+            "pages": [
+              "contributing",
+              "citation"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Hybrid GNN-RNN architecture combining spatial and temporal biological data modalities",
+    "Graph Attention Networks (GAT) for spatial transcriptomics neighborhood modeling",
+    "Bidirectional LSTM with attention for temporal gene expression trajectory classification",
+    "Three fusion strategies: concatenation, ensemble (best: 96.67% accuracy), and attention-based",
+    "SHAP-based explainable AI with cardiac gene database mapping",
+    "Supports spatial multi-omics (10X Genomics Visium) and scRNA-seq temporal datasets"
+  ],
+  "publicApiSurface": [
+    "HybridGnnRnn (main model class, hybrid_gnn_rnn_model.py)",
+    "SpatialGNN (GNN component, enhanced_gnn.py)",
+    "TemporalRNN (BiLSTM component, temporal_rnn.py)",
+    "EmbeddingAligner (embedding fusion utility)",
+    "ConcatenationFusion / EnsembleFusion / AttentionFusion (fusion strategies)",
+    "scripts/training/train_enhanced_gnn.py",
+    "scripts/training/train_temporal_rnn.py",
+    "scripts/training/train_hybrid_ensemble.py",
+    "scripts/xai/xai_real_data_analysis.py"
+  ]
+}

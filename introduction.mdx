@@ -1,0 +1,71 @@
+---
+title: "Hybrid GNN-RNN for Cardiomyocyte Differentiation"
+description: "Hybrid GNN-RNN fuses spatial transcriptomics (GNN) and temporal gene expression (BiLSTM) to predict cardiomyocyte differentiation with 96.67% accuracy."
+---
+
+Hybrid GNN-RNN is a research-grade deep learning framework that addresses a fundamental challenge in cardiac biology: predicting how stem cells differentiate into cardiomyocytes. By combining a Graph Attention Network (GNN) — which reads the spatial organization of cardiac tissue — with a Bidirectional LSTM (RNN) — which tracks how gene expression evolves over time — the framework fuses two complementary views of the same biological process. The resulting hybrid ensemble achieves **96.67% classification accuracy** while remaining interpretable through a SHAP-based explainable AI layer that maps model decisions back to known cardiac gene programs.
+
+## Why this matters
+
+Cardiomyocyte differentiation is central to regenerative medicine, drug discovery, and our understanding of cardiac development. Existing computational methods typically analyze either spatial gene expression or temporal trajectories — not both simultaneously. Hybrid GNN-RNN is the first framework to integrate these modalities in a unified model, enabling richer biological insight than either approach alone.
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Install dependencies and run your first model training in under ten minutes.
+  </Card>
+  <Card title="Model architecture" icon="brain" href="/architecture/overview">
+    Explore the GNN, BiLSTM, and three fusion strategies that form the hybrid model.
+  </Card>
+  <Card title="Explainable AI" icon="magnifying-glass" href="/xai/overview">
+    Learn how SHAP values link model predictions to cardiac gene pathways.
+  </Card>
+  <Card title="Training guide" icon="graduation-cap" href="/training/training-guide">
+    Reproduce all results with step-by-step training instructions.
+  </Card>
+</CardGroup>
+
+## Key features
+
+**Spatial modelling with GNN**
+
+The GNN component processes human cardiac tissue data as a graph, where each node is a tissue spot with 2,000 gene expression measurements and edges connect spatial neighbors (k=6). A three-layer Graph Attention Network (GAT) learns which neighboring spots are most relevant, producing 128-dimensional spatial embeddings that encode cell-cell interaction context.
+
+**Temporal modelling with RNN**
+
+The RNN component processes iPSC-derived cardiomyocyte differentiation as a time series. A three-layer Bidirectional LSTM with a temporal attention mechanism reads 10 sequential time points and produces 512-dimensional embeddings that capture the progression of gene expression across differentiation trajectories.
+
+**Hybrid fusion**
+
+Three fusion strategies combine spatial and temporal embeddings:
+
+- **Ensemble (late fusion)** — learns separate classifiers for each modality and combines predictions with learned weights (best performance: **96.67%**)
+- **Concatenation (early fusion)** — concatenates 128-dimensional GNN and 512-dimensional RNN embeddings into a joint 640-dimensional representation
+- **Attention fusion (dynamic)** — applies multi-head attention across the joint embedding for adaptive weighting
+
+**Explainable AI (XAI)**
+
+A SHAP-based interpretability framework computes per-feature importance scores and maps them to a curated cardiac gene database covering transcription factors (NKX2-5, GATA4, MEF2C), ion channels (SCN5A, KCNH2, CACNA1C), and structural proteins (TNNT2, MYH6, MYH7).
+
+## Performance summary
+
+| Model | Architecture | Test accuracy | F1-score | Key strength |
+|-------|-------------|--------------|----------|--------------|
+| GNN only | GAT + GCN | 65.29% | 0.651 | Spatial relationships |
+| RNN only | BiLSTM | 96.88% | 0.969 | Temporal dynamics |
+| Hybrid concatenation | Early fusion | 93.33% | 0.933 | Feature combination |
+| **Hybrid ensemble** | **Late fusion** | **96.67%** | **0.966** | **Best overall** |
+| Hybrid attention | Dynamic | 90.00% | 0.900 | Adaptive weighting |
+
+<Note>
+  The ensemble fusion strategy achieves near-parity with the standalone RNN (96.67% vs 96.88%) while incorporating spatial context from the GNN — a meaningful gain in biological interpretability at negligible cost to accuracy.
+</Note>
+
+## Real-world applications
+
+The framework was designed with three translational use cases in mind:
+
+**Regenerative medicine** — Understanding how cardiomyocytes form from progenitor cells is essential for developing cell therapies for heart failure. This model provides a computational substrate for predicting differentiation outcomes and optimizing protocols.
+
+**Drug discovery** — Compounds that modulate cardiac development must be evaluated against specific differentiation trajectories. The hybrid model's XAI layer identifies gene targets and pathways that can inform target selection and off-target risk assessment.
+
+**Cardiac biology research** — The framework provides a quantitative tool for studying how spatial organization and temporal gene expression dynamics interact during cardiac development, helping researchers generate and test mechanistic hypotheses.

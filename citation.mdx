@@ -1,0 +1,146 @@
+---
+title: "How to Cite the Hybrid GNN-RNN Framework in Papers"
+description: "BibTeX entry, Zenodo DOI, dataset citations, and licensing terms for referencing the Hybrid GNN-RNN cardiomyocyte differentiation framework."
+---
+
+If you use the Hybrid GNN-RNN framework in your research, teaching, or software, please cite it using the reference below. Proper attribution helps sustain open research and gives credit to the authors and the datasets that made this work possible. This page provides the primary software citation, the Zenodo DOI for the archived dataset, and the upstream dataset references that the model was trained and validated on.
+
+## Software citation
+
+Cite the software using the following BibTeX entry. This corresponds to version 1.0.0, released 2025-09-25.
+
+```bibtex
+@misc{hybrid_gnn_rnn_2025,
+  title  = {Hybrid GNN-RNN Model for Cardiomyocyte Differentiation Prediction},
+  author = {Tumo Kgabeng, Lulu Wang, Harry Ngwangwa, Thanyani Pandelani},
+  year   = {2025},
+  url    = {https://github.com/Tumo505/HybridGnnRnn}
+}
+```
+
+<Note>
+The CITATION.cff file in the repository root is machine-readable and is recognized automatically by GitHub, Zenodo, and many reference managers. You can export it directly from the GitHub repository sidebar under "Cite this repository".
+</Note>
+
+## Zenodo archive
+
+The dataset associated with this project is archived on Zenodo with a persistent DOI. Use this reference when citing the data rather than the software:
+
+| Field | Value |
+|---|---|
+| DOI | `10.5281/zenodo.17196578` |
+| Archive URL | https://doi.org/10.5281/zenodo.17196578 |
+| Version | 1.0.0 |
+| Release date | 2025-09-25 |
+
+```bibtex
+@dataset{hybrid_gnn_rnn_dataset_2025,
+  title     = {Hybrid GNN-RNN Model for Cardiomyocyte Differentiation Prediction},
+  author    = {Kgabeng, Tumo and Wang, Lulu and Ngwangwa, Harry and Pandelani, Thanyani},
+  year      = {2025},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.17196578},
+  url       = {https://doi.org/10.5281/zenodo.17196578}
+}
+```
+
+## Dataset citations
+
+The Hybrid GNN-RNN model was trained and evaluated on two publicly available datasets. If your work depends on the underlying data, please also cite the original dataset publications.
+
+<AccordionGroup>
+  <Accordion title="Kuppe et al. (2022) — Spatial multi-omics of human myocardial infarction" icon="heart-pulse" defaultOpen={true}>
+    This dataset provides spatial transcriptomics data from human myocardial infarction samples and is used as the primary source of spatial multi-omics features in the GNN component.
+
+    **Reference**
+
+    Kuppe, C. et al. (2022). Spatial multi-omic map of human myocardial infarction. *Nature*, 608, 766–777.
+
+    ```bibtex
+    @article{kuppe2022spatial,
+      title   = {Spatial multi-omic map of human myocardial infarction},
+      author  = {Kuppe, Christoph and others},
+      journal = {Nature},
+      volume  = {608},
+      pages   = {766--777},
+      year    = {2022},
+      doi     = {10.1038/s41586-022-05060-x},
+      url     = {https://doi.org/10.1038/s41586-022-05060-x}
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="Elorbany et al. (2022) — Single-cell sequencing of cardiomyocyte differentiation" icon="dna">
+    This dataset provides single-cell RNA sequencing data capturing temporal gene expression dynamics during human cardiomyocyte differentiation, which drives the RNN temporal modeling component.
+
+    **Reference**
+
+    Elorbany, R. et al. (2022). Single-cell sequencing reveals lineage-specific dynamic genetic regulation of gene expression during human cardiomyocyte differentiation. *PLoS Genetics*, 18(1).
+
+    ```bibtex
+    @article{elorbany2022singlecell,
+      title   = {Single-cell sequencing reveals lineage-specific dynamic genetic regulation
+                 of gene expression during human cardiomyocyte differentiation},
+      author  = {Elorbany, Reem and others},
+      journal = {PLoS Genetics},
+      volume  = {18},
+      number  = {1},
+      year    = {2022},
+      doi     = {10.1371/journal.pgen.1009666},
+      url     = {https://doi.org/10.1371/journal.pgen.1009666}
+    }
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Authors and ORCID
+
+The following researchers authored this work. ORCID identifiers link to their full publication records.
+
+| Author | Role | ORCID |
+|---|---|---|
+| Tumo Kgabeng | Lead author & maintainer | [0009-0006-5826-4289](https://orcid.org/0009-0006-5826-4289) |
+| Lulu Wang | Co-author | — |
+| Harry Ngwangwa | Co-author | — |
+| Thanyani Pandelani | Co-author | — |
+
+## Project metadata
+
+The following fields are taken directly from the `CITATION.cff` file in the repository:
+
+| Field | Value |
+|---|---|
+| Title | Hybrid GNN-RNN Model for Cardiomyocyte Differentiation Prediction |
+| Version | 1.0.0 |
+| Date released | 2025-09-25 |
+| Repository | https://github.com/Tumo505/HybridGnnRnn |
+| License | Apache-2.0 |
+| Reported accuracy | 96.67% |
+
+**Keywords:** deep learning, graph neural networks, recurrent neural networks, cardiomyocyte differentiation, spatial transcriptomics, temporal gene expression, explainable AI, computational biology, multi-omics, cardiac development
+
+## License
+
+This software is released under the **Apache License 2.0**. You are free to use, modify, and distribute it in both academic and commercial settings, subject to the attribution and notice requirements of the license.
+
+<Tip>
+When redistributing or adapting this software, include the original `LICENSE` and `NOTICE` files and retain the copyright statement. See the full license text at [apache.org/licenses/LICENSE-2.0](https://www.apache.org/licenses/LICENSE-2.0).
+</Tip>
+
+## Contact
+
+For citation inquiries, collaboration requests, or questions about reproducibility:
+
+**Tumo Kgabeng**
+- Email: [28346416@mylife.unisa.ac.za](mailto:28346416@mylife.unisa.ac.za)
+- GitHub: [@Tumo505](https://github.com/Tumo505)
+- ORCID: [0009-0006-5826-4289](https://orcid.org/0009-0006-5826-4289)
+
+<CardGroup cols={2}>
+  <Card title="Contributing" icon="code-pull-request" href="/contributing">
+    Learn how to contribute code, tests, or documentation to the project.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get the model running and reproduce results in minutes.
+  </Card>
+</CardGroup>

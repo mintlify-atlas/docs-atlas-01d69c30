@@ -1,0 +1,224 @@
+---
+title: "SHAP analysis and uncertainty quantification guide"
+description: "Compute global and local feature importance with SHAP and LIME, and quantify prediction uncertainty using Monte Carlo dropout for the Hybrid GNN-RNN."
+---
+
+SHAP (SHapley Additive exPlanations) assigns each input feature a contribution value for a specific prediction, grounded in cooperative game theory. For the Hybrid GNN-RNN model, the input space is the concatenated 640-dimensional vector of GNN embeddings (128-D) and RNN embeddings (512-D). SHAP decomposes each prediction into additive contributions from these dimensions, enabling both global ranking of the most important embedding features and local explanation of individual sample predictions. This makes it possible to audit what the model is attending to across the full dataset and to flag anomalous samples for experimental investigation.
+
+## SHAP methodology
+
+The `FeatureImportanceAnalyzer` class in `src/explainable_ai/hybrid_model_xai.py` uses `shap.KernelExplainer`, which is model-agnostic and works directly with the hybrid model's probability outputs. A random subset of up to 50 background samples conditions the explainer; SHAP values are then computed for up to 20 test samples.
+
+### Computing SHAP values
+
+```python
+from explainable_ai.hybrid_model_xai import FeatureImportanceAnalyzer
+
+# Initialize with a trained HybridGNNRNN model
+analyzer = FeatureImportanceAnalyzer(model, device='cpu')
+
+# Compute SHAP values over concatenated GNN + RNN embeddings
+shap_results = analyzer.compute_shap_values(
+    gnn_embeddings,   # shape: (n_samples, 128)
+    rnn_embeddings,   # shape: (n_samples, 512)
+    max_samples=100
+)
+
+# shap_results keys:
+#   shap_values   — list of per-class arrays, shape (n_samples, 640)
+#   test_data     — the sample slice used for explanation
+#   background    — background reference distribution
+#   feature_names — ['GNN_f0', ..., 'GNN_f127', 'RNN_f0', ..., 'RNN_f511']
+```
+
+The feature naming convention encodes the embedding source:
+
+| Prefix | Source | Biological meaning |
+|---|---|---|
+| `GNN_f<i>` | GNN embedding dimension `i` | Spatial cell–cell interaction feature |
+| `RNN_f<i>` | RNN embedding dimension `i` | Temporal gene expression trajectory |
+
+### Global interpretability
+
+Global importance is the mean absolute SHAP value across all samples and prediction classes:
+
+```python
+import numpy as np
+
+raw_shap_values = shap_results['shap_values']
+
+# Multi-class format: list of arrays, one per class
+# Each array: shape (n_samples, n_features)
+shap_array = np.array(raw_shap_values)           # (n_classes, n_samples, n_features)
+mean_importance = np.abs(shap_array).mean(axis=(0, 1))  # (n_features,)
+
+top_indices = np.argsort(mean_importance)[-20:][::-1]
+print("Top 20 most important embedding dimensions:")
+for rank, idx in enumerate(top_indices, 1):
+    print(f"  {rank:2d}. {shap_results['feature_names'][idx]}  score={mean_importance[idx]:.4f}")
+```
+
+### Local interpretability
+
+Local explanations reveal which features pushed a specific sample toward or away from each predicted class. These per-sample attributions are passed directly to the biological interpreter to identify the cardiac genes driving individual predictions.
+
+## LIME as a complementary method
+
+LIME (Local Interpretable Model-agnostic Explanations) provides an independent cross-check on SHAP rankings. While SHAP is exact under the additive model assumption, LIME fits a local linear surrogate around each sample and is faster for large feature spaces.
+
+```python
+# Compute LIME explanations for up to 10 samples
+lime_results = analyzer.compute_lime_explanations(
+    gnn_embeddings,
+    rnn_embeddings,
+    num_samples=10
+)
+
+# Each entry contains:
+#   sample_idx   — original sample index
+#   explanation  — LimeTabularExplainer result object
+#   prediction   — class probabilities for this sample
+for result in lime_results:
+    exp = result['explanation']
+    print(f"Sample {result['sample_idx']}: predicted {result['prediction'].argmax()}")
+    for feature, weight in exp.as_list():
+        print(f"  {feature:30s}  weight={weight:+.4f}")
+```
+
+The `LimeTabularExplainer` is configured with:
+- `mode='classification'`
+- `discretize_continuous=True`
+- 20 top features per explanation
+- 1,000 perturbation samples per instance
+
+<Note>
+LIME explanations are stochastic (resampling-based). For reproducible results, set a random seed before calling `compute_lime_explanations`.
+</Note>
+
+## Interpreting SHAP output
+
+<Tabs>
+  <Tab title="Global feature ranking">
+    The global bar chart (`feature_importance.png`) shows the top 15 biological markers sorted by mean absolute SHAP score, color-coded by gene category.
+
+    Read it as: *"Features with higher bars pushed the model's predictions more strongly, on average, across all samples and classes."*
+
+    The top-ranked feature in the trained model is **PLN** (Phospholamban, embedding index 218/583), a regulator of the SERCA2A calcium pump and a canonical marker of functional cardiomyocyte maturity.
+  </Tab>
+  <Tab title="Per-sample waterfall">
+    A SHAP waterfall plot for a single sample shows the baseline prediction (expected value across the background distribution) and the additive contribution of each feature dimension that moves the output toward the final prediction.
+
+    Positive SHAP values push the prediction higher for the target class; negative values push it lower.
+  </Tab>
+  <Tab title="Category distribution">
+    The pie chart in `feature_importance.png` summarizes how many of the top 15 features belong to each biological category (calcium handling, cardiac transcription, ion channels, spatial relationships, temporal dynamics). A balanced distribution indicates the model is using both GNN and RNN signals.
+  </Tab>
+</Tabs>
+
+## Integration with the prediction pipeline
+
+The full `HybridModelXAI` class in `hybrid_model_xai.py` orchestrates SHAP, LIME, biological interpretation, and uncertainty analysis in a single call:
+
+```python
+from explainable_ai.hybrid_model_xai import HybridModelXAI
+
+xai = HybridModelXAI(model, device='cpu')
+
+results = xai.comprehensive_analysis(
+    gnn_embeddings,
+    rnn_embeddings,
+    targets=y_test
+)
+
+# results keys:
+#   shap_analysis              — raw SHAP output
+#   lime_analysis              — LIME explanation objects
+#   temporal_analysis          — gradient-based temporal importance
+#   spatial_analysis           — gradient-based spatial importance
+#   biological_interpretations — top features mapped to cardiac genes
+#   experimental_suggestions   — ranked validation experiments
+#   uncertainty_explanations   — per-sample confidence and entropy
+#   visualizations             — paths to saved plots
+#   summary_report             — JSON-serializable summary
+```
+
+The results are automatically serialized to `xai_visualizations/xai_analysis_results_<timestamp>.json`.
+
+## Uncertainty analysis
+
+The `UncertaintyAwareExplainer` class wraps the model's `predict_with_uncertainty` method, which uses Monte Carlo dropout (50 forward passes per sample) to decompose total uncertainty into aleatoric and epistemic components.
+
+```python
+from explainable_ai.hybrid_model_xai import UncertaintyAwareExplainer
+
+explainer = UncertaintyAwareExplainer(model)
+
+uncertainty_results = explainer.explain_with_uncertainty(
+    gnn_embeddings,
+    rnn_embeddings,
+    sample_indices=None   # None = random 10 samples
+)
+
+for exp in uncertainty_results:
+    print(
+        f"Sample {exp['sample_index']:3d}  "
+        f"pred={exp['prediction']}  "
+        f"conf={exp['confidence']:.3f}  "
+        f"entropy={exp['uncertainty']['predictive_entropy']:.3f}  "
+        f"reliability={exp['reliability']}"
+    )
+```
+
+### Uncertainty output schema
+
+Each entry in `uncertainty_results` has the following structure:
+
+```python
+{
+    "sample_index": 42,
+    "prediction": 2,
+    "confidence": 0.987,
+    "uncertainty": {
+        "predictive_entropy": 0.031,
+        "aleatoric_uncertainty": 0.018,
+        "epistemic_uncertainty": 0.013
+    },
+    "reliability": "High"   # "High" if conf > 0.8 and entropy < 0.5
+}
+```
+
+### Observed uncertainty metrics
+
+| Metric | Value |
+|---|---|
+| Mean prediction confidence | 100% |
+| High-uncertainty samples (entropy > 0.5) | 10 / 10 identified |
+| Reliability threshold | `confidence > 0.8` AND `predictive_entropy < 0.5` |
+
+<Warning>
+The current dataset has 159 samples. Monte Carlo dropout uncertainty estimates are more reliable on larger held-out sets. Treat individual uncertainty scores as indicative rather than definitive on this dataset size.
+</Warning>
+
+## Visualizations
+
+The `XAIVisualizationSuite` saves all plots to `xai_visualizations/` by default.
+
+| Plot file | Contents |
+|---|---|
+| `feature_importance.png` | Horizontal bar chart (top 15 features) + category pie chart |
+| `temporal_attention.png` | Per-sample attention weights for GNN vs. RNN components (attention fusion only) |
+| `uncertainty_explanations.png` | Confidence vs. entropy scatter, prediction distribution, per-class confidence histograms, reliability pie |
+| `xai_dashboard.png` | All sub-analyses in a single 20×15-inch composite figure |
+
+To generate only the feature importance plot without running the full pipeline:
+
+```python
+from explainable_ai.hybrid_model_xai import XAIVisualizationSuite, BiologicalInterpreter
+
+interpreter = BiologicalInterpreter()
+interpretations = interpreter.interpret_feature_importance(shap_results, top_k=15)
+
+viz = XAIVisualizationSuite(output_dir="my_plots")
+path = viz.create_feature_importance_plot(interpretations, save_name="feature_importance")
+print(f"Saved to: {path}")
+```

@@ -1,0 +1,441 @@
+---
+title: "Contributing to the Hybrid GNN-RNN Research Project"
+description: "Learn how to set up a development environment, follow code standards, write tests, and submit pull requests to the Hybrid GNN-RNN project."
+---
+
+The Hybrid GNN-RNN project welcomes contributions from the research and engineering community. Whether you are fixing a bug, proposing a new fusion strategy, improving documentation, or adding dataset support, your work helps advance multimodal deep learning for biological data analysis. This guide covers everything you need to go from a fresh clone to a merged pull request.
+
+## Prerequisites
+
+Before you begin, make sure your environment meets the following requirements:
+
+- **Python** 3.8 or newer (3.10 recommended)
+- **CUDA** 11.8 or newer for GPU acceleration
+- **Git** (latest stable version)
+- **Git LFS** for handling large model checkpoint files
+- **GPU** with 8 GB+ VRAM (NVIDIA RTX 3060 or better recommended)
+- **RAM** 16 GB or more system memory
+- **Storage** at least 50 GB available
+
+## Development setup
+
+<Steps>
+  <Step title="Fork and clone the repository">
+    Fork the repository on GitHub, then clone your fork locally:
+
+    ```bash
+    git clone https://github.com/yourusername/HybridGnnRnn.git
+    cd HybridGnnRnn
+    ```
+  </Step>
+
+  <Step title="Create a conda environment">
+    Isolate your development dependencies with a dedicated environment:
+
+    ```bash
+    conda create -n hybrid-gnn-rnn python=3.10
+    conda activate hybrid-gnn-rnn
+    ```
+  </Step>
+
+  <Step title="Install dependencies">
+    Install both the runtime and development dependencies:
+
+    ```bash
+    pip install -r requirements.txt
+    pip install -r requirements-dev.txt
+    ```
+  </Step>
+
+  <Step title="Verify the installation">
+    Confirm that PyTorch and PyTorch Geometric are available:
+
+    ```bash
+    python -c "import torch; print(torch.cuda.is_available())"
+    python -c "import torch_geometric; print('PyG installed successfully')"
+    ```
+  </Step>
+
+  <Step title="Run the test suite">
+    Confirm everything is working before making any changes:
+
+    ```bash
+    python -m pytest tests/
+    ```
+  </Step>
+</Steps>
+
+## Project structure
+
+Understanding how the codebase is organized helps you place new code in the right location:
+
+```text
+src/
+├── models/
+│   ├── gnn/              # Graph Neural Network implementations
+│   ├── rnn/              # Recurrent Neural Network implementations
+│   ├── hybrid/           # Fusion strategies and hybrid models
+│   └── base.py           # Base model classes and interfaces
+├── data/
+│   ├── loaders/          # Data loading utilities
+│   ├── preprocessing/    # Data preprocessing pipelines
+│   └── augmentation/     # Data augmentation techniques
+├── training/
+│   ├── trainers/         # Training loop implementations
+│   ├── losses/           # Custom loss functions
+│   └── optimizers/       # Optimization utilities
+├── evaluation/
+│   ├── metrics/          # Evaluation metrics
+│   ├── visualization/    # Plotting and visualization
+│   └── statistical/      # Statistical analysis tools
+└── xai/
+    ├── shap/             # SHAP explanations
+    ├── attention/        # Attention visualizations
+    └── biological/       # Biological interpretation
+```
+
+## Types of contributions
+
+<Columns cols={2}>
+  <Card title="Bug fixes" icon="bug">
+    Address issues in existing model code, data loaders, or training utilities. Search open issues before opening a new one.
+  </Card>
+  <Card title="New features" icon="sparkles">
+    Add new model architectures, fusion strategies, or analysis tools. Open an issue to discuss the design first.
+  </Card>
+  <Card title="Documentation" icon="book-open">
+    Improve docstrings, guides, or tutorial notebooks. Documentation PRs are reviewed quickly.
+  </Card>
+  <Card title="Testing" icon="flask-conical">
+    Expand test coverage for existing modules. All new functionality must include tests before merging.
+  </Card>
+  <Card title="Performance" icon="gauge">
+    Profile and optimize computational bottlenecks in training or inference. Include benchmark comparisons.
+  </Card>
+  <Card title="Examples" icon="graduation-cap">
+    Add Jupyter notebooks that demonstrate workflows end-to-end with reproducible seeds and clean outputs.
+  </Card>
+</Columns>
+
+## Code style and standards
+
+All contributions must follow the project's style guidelines. Inconsistent formatting is caught by CI before review.
+
+### Formatting
+
+```bash
+# Format source code and scripts
+black src/ scripts/
+
+# Sort imports
+isort src/
+
+# Lint for PEP 8 violations
+flake8 src/ scripts/
+
+# Type-check
+mypy src/
+```
+
+### Naming conventions
+
+| Scope | Convention | Example |
+|---|---|---|
+| Files | `snake_case` | `hybrid_model.py` |
+| Classes | `PascalCase` | `HybridGnnRnn` |
+| Functions and variables | `snake_case` | `train_hybrid_model` |
+| Constants | `UPPER_SNAKE_CASE` | `MAX_EPOCHS` |
+
+### Docstrings
+
+Every public function must include a full NumPy/Google-style docstring with argument types, return types, raised exceptions, and at least one usage example:
+
+```python
+def train_hybrid_model(
+    spatial_data: torch.Tensor,
+    temporal_data: torch.Tensor,
+    fusion_strategy: str = "concatenation",
+    epochs: int = 100
+) -> Dict[str, float]:
+    """Train hybrid GNN-RNN model with specified fusion strategy.
+
+    Args:
+        spatial_data: Spatial transcriptomics features [N, genes]
+        temporal_data: Temporal gene expression [N, timepoints, genes]
+        fusion_strategy: Method for combining modalities
+        epochs: Number of training epochs
+
+    Returns:
+        Dictionary containing training metrics
+    """
+    pass
+```
+
+### Type hints
+
+Use comprehensive type hints throughout:
+
+```python
+from typing import Dict, List, Optional, Tuple, Union
+import torch
+
+def process_spatial_data(
+    adata: "AnnData",
+    n_top_genes: int = 2000,
+    normalize: bool = True
+) -> Tuple[torch.Tensor, List[str]]:
+    """Process spatial transcriptomics data."""
+    pass
+```
+
+### Error handling
+
+Raise informative exceptions rather than letting cryptic errors surface to the user:
+
+```python
+def load_model_checkpoint(checkpoint_path: str) -> torch.nn.Module:
+    """Load model from checkpoint with validation."""
+    if not os.path.exists(checkpoint_path):
+        raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
+
+    try:
+        checkpoint = torch.load(checkpoint_path)
+        model = HybridGnnRnn(**checkpoint["model_config"])
+        model.load_state_dict(checkpoint["state_dict"])
+        return model
+    except Exception as e:
+        raise RuntimeError(f"Failed to load checkpoint: {e}")
+```
+
+## Testing guidelines
+
+All new code must be accompanied by tests. The project uses `pytest` with coverage reporting.
+
+### Running tests
+
+```bash
+# Run the full test suite
+python -m pytest tests/
+
+# Run with coverage report
+pytest --cov=src tests/
+
+# Run a single test file with verbose output
+pytest tests/test_models.py -v
+```
+
+### Writing tests
+
+Structure tests as classes with fixtures for reusable sample data:
+
+```python
+# tests/test_models.py
+import pytest
+import torch
+from src.models.hybrid import HybridGnnRnn
+
+class TestHybridModel:
+    @pytest.fixture
+    def sample_data(self):
+        """Create sample data for testing."""
+        spatial_data = torch.randn(32, 2000)      # 32 samples, 2000 genes
+        temporal_data = torch.randn(32, 10, 2000) # 32 samples, 10 timepoints
+        return spatial_data, temporal_data
+
+    def test_forward_pass(self, sample_data):
+        """Test model forward pass produces correct shape and no NaNs."""
+        spatial_data, temporal_data = sample_data
+        model = HybridGnnRnn(fusion_strategy="concatenation")
+        output = model(spatial_data, temporal_data)
+        assert output.shape == (32, 4)
+        assert not torch.isnan(output).any()
+
+    def test_fusion_strategies(self, sample_data):
+        """Test all fusion strategies produce valid output."""
+        spatial_data, temporal_data = sample_data
+        for strategy in ["concatenation", "attention", "ensemble"]:
+            model = HybridGnnRnn(fusion_strategy=strategy)
+            output = model(spatial_data, temporal_data)
+            assert output.shape == (32, 4)
+```
+
+<Tip>
+Include statistical significance tests when benchmarking model improvements. A performance gain is only credible if `p < 0.05` against the baseline.
+</Tip>
+
+## Adding new models
+
+When contributing a new model architecture, follow this three-step pattern:
+
+<Steps>
+  <Step title="Inherit from base classes">
+    All models must extend the provided `BaseGNN` or `BaseRNN` abstract classes in `src/models/base.py`:
+
+    ```python
+    from src.models.base import BaseGNN
+
+    class CustomGNN(BaseGNN):
+        def __init__(self, input_dim: int, hidden_dim: int):
+            super().__init__()
+            # Your implementation
+    ```
+  </Step>
+
+  <Step title="Register the model">
+    Add an entry to the model registry in `src/models/__init__.py`:
+
+    ```python
+    from .custom_gnn import CustomGNN
+
+    MODEL_REGISTRY = {
+        "custom_gnn": CustomGNN,
+    }
+    ```
+  </Step>
+
+  <Step title="Add a YAML configuration">
+    Create a configuration file so the model can be loaded from the CLI:
+
+    ```yaml
+    # configs/models/custom_gnn.yaml
+    model:
+      name: custom_gnn
+      params:
+        input_dim: 2000
+        hidden_dim: 512
+    ```
+  </Step>
+</Steps>
+
+## Reporting bugs and requesting features
+
+<AccordionGroup>
+  <Accordion title="How to report a bug" icon="bug">
+    Before opening a new issue, search existing issues to check whether it has already been reported.
+
+    A good bug report includes:
+
+    1. **System information** — OS, Python version, CUDA version, GPU model
+    2. **Steps to reproduce** — a minimal code snippet that triggers the bug
+    3. **Expected behavior** — what you expected to happen
+    4. **Actual behavior** — what actually happened, including the full error traceback
+
+    Open issues at [github.com/Tumo505/HybridGnnRnn/issues](https://github.com/Tumo505/HybridGnnRnn/issues).
+  </Accordion>
+
+  <Accordion title="How to request a feature" icon="sparkles">
+    Feature requests are welcome. When submitting one, please provide:
+
+    1. **Clear description** — what the feature does and why it is needed
+    2. **Use cases** — concrete examples of how it would be used
+    3. **Implementation ideas** — optional, but helpful for scoping the work
+    4. **Breaking changes** — flag anything that could affect existing users
+
+    The maintainers will label and prioritize the request based on impact and feasibility.
+  </Accordion>
+</AccordionGroup>
+
+## Pull request process
+
+<Steps>
+  <Step title="Prepare your branch">
+    Create a descriptive branch from `main`:
+
+    ```bash
+    git checkout -b feature/attention-fusion-layer
+    ```
+  </Step>
+
+  <Step title="Run quality checks">
+    All checks must pass before submitting:
+
+    ```bash
+    black src/ scripts/
+    isort src/
+    flake8 src/ scripts/
+    mypy src/
+    pytest tests/ -v
+    ```
+  </Step>
+
+  <Step title="Update documentation">
+    - Add docstrings to every new public function
+    - Update `README.md` for user-facing changes
+    - Update `TECHNICAL_DOCUMENTATION.md` for implementation details
+    - Add or update usage examples where appropriate
+  </Step>
+
+  <Step title="Open the pull request">
+    Use the PR description template below. At least one maintainer review is required before merging. The CI pipeline will validate code quality and run the full test suite automatically.
+  </Step>
+</Steps>
+
+### PR description template
+
+```markdown
+## Description
+Brief description of changes
+
+## Type of change
+- [ ] Bug fix
+- [ ] New feature
+- [ ] Documentation update
+- [ ] Performance improvement
+- [ ] Code refactoring
+
+## Testing
+- [ ] Tests pass locally
+- [ ] Added new tests for new functionality
+- [ ] Updated existing tests
+
+## Documentation
+- [ ] Updated docstrings
+- [ ] Updated README if needed
+- [ ] Added usage examples
+
+## Checklist
+- [ ] Code follows project style guidelines
+- [ ] Self-review completed
+- [ ] No merge conflicts
+- [ ] Descriptive commit messages
+```
+
+<Warning>
+Do not open a pull request without first running the full test suite and formatter locally. PRs that fail CI checks will not be reviewed until they are green.
+</Warning>
+
+## Community guidelines
+
+- **Be respectful** — treat all contributors with respect, regardless of experience level
+- **Be constructive** — provide actionable, specific feedback rather than general criticism
+- **Be patient** — maintainers are researchers; allow reasonable time for reviews
+- **Ask questions** — if something in the codebase is unclear, open a discussion rather than guessing
+
+## Development tips
+
+<AccordionGroup>
+  <Accordion title="Performance optimization" icon="gauge">
+    - Profile bottlenecks with `cProfile` before optimizing
+    - Use `torch.compile()` for model optimization (PyTorch 2.0+)
+    - Enable mixed precision training with `torch.cuda.amp.autocast`
+    - Monitor GPU memory usage with `torch.cuda.memory_summary()`
+  </Accordion>
+
+  <Accordion title="Debugging" icon="terminal">
+    - Use `pdb` for interactive step-through debugging
+    - Add structured logging at appropriate levels (`DEBUG`, `INFO`, `WARNING`, `ERROR`)
+    - Enable gradient anomaly detection with `torch.autograd.set_detect_anomaly(True)`
+    - Visualize intermediate layer outputs to diagnose model issues
+  </Accordion>
+
+  <Accordion title="Reproducibility" icon="refresh-cw">
+    - Set random seeds for PyTorch, NumPy, and Python's `random` module
+    - Log all hyperparameters and configuration values at run start
+    - Version-control data preprocessing steps alongside model code
+    - Use deterministic PyTorch algorithms where performance allows
+  </Accordion>
+</AccordionGroup>
+
+## License
+
+By contributing to this project you agree that your contributions will be licensed under the **Apache License 2.0**. See the [LICENSE](https://github.com/Tumo505/HybridGnnRnn/blob/main/LICENSE) file for the full terms.

@@ -1,0 +1,228 @@
+---
+title: "Data Preprocessing Pipelines for GNN and RNN Training"
+description: "Preprocessing pipelines for spatial transcriptomics and temporal scRNA-seq — QC filtering, normalization, K-NN graph construction, and embedding scaling."
+---
+
+The Hybrid GNN-RNN model consumes two fundamentally different biological data modalities — spatial transcriptomics spots from 10X Genomics Visium and temporal single-cell RNA-seq trajectories from GSE175634. Each modality requires its own preprocessing pipeline to remove technical noise, select informative features, and transform raw counts into the structured inputs the GNN and RNN components expect. This page walks through every step of both pipelines, including the scaling and dimensionality reduction strategies applied before training.
+
+## Spatial transcriptomics preprocessing
+
+The GNN component processes spatial transcriptomics data from Kuppe et al. (2022): 752 Visium tissue spots across multiple cardiac regions, each described by up to 33,000 raw gene counts. Preprocessing reduces this to 2,000 highly variable genes per spot and builds a k-NN spatial graph connecting each spot to its six nearest tissue neighbors.
+
+### Quality control filtering
+
+Three filters remove low-quality spots and uninformative genes before any normalization is applied.
+
+```python
+# Spot filtering criteria
+min_genes_per_spot = 500          # Remove sparse spots
+min_spots_per_gene = 10           # Remove rarely expressed genes
+max_mitochondrial_percent = 20    # Remove dying/stressed spots
+```
+
+- **Spot filtering** — spots with fewer than 500 detected genes lack sufficient signal for meaningful graph convolution and are dropped.
+- **Gene filtering** — genes expressed in fewer than 10 spots across the dataset provide no consistent signal and are excluded.
+- **Mitochondrial filtering** — spots with more than 20% mitochondrial gene content are hallmarks of damaged cells and are removed after computing `pct_counts_mt`.
+
+### Normalization pipeline
+
+After QC, counts are normalized using the standard Scanpy pipeline:
+
+```python
+import scanpy as sc
+
+# Total count normalization: scale each spot to 10,000 counts
+sc.pp.normalize_total(adata, target_sum=1e4)
+
+# Log transformation: compress dynamic range
+sc.pp.log1p(adata)
+
+# Feature selection: keep 2,000 most variable genes
+sc.pp.highly_variable_genes(adata, n_top_genes=2000, flavor='seurat_v3')
+
+# Z-score standardization: clip to ±10 to prevent outlier dominance
+sc.pp.scale(adata, max_value=10)
+```
+
+<Note>
+The `flavor='seurat_v3'` option in `highly_variable_genes` uses a variance-stabilizing transformation before ranking genes, which is more appropriate for count data than the default mean-dispersion approach.
+</Note>
+
+### Spatial graph construction
+
+The GNN requires an explicit graph structure encoding tissue neighborhood relationships. The `EnhancedSpatialDataLoader` builds this graph using k-nearest neighbors in physical spatial coordinates:
+
+```python
+from sklearn.neighbors import NearestNeighbors
+
+# K-nearest neighbors spatial graph (k=6)
+nbrs = NearestNeighbors(n_neighbors=6, algorithm='ball_tree', metric='euclidean')
+nbrs.fit(spatial_coords)
+
+# Build edges with inverse-distance weights
+distances, indices = nbrs.kneighbors(spatial_coords)
+edge_weights = 1.0 / (distances + 1e-8)  # Inverse distance weighting
+```
+
+**Graph parameters:**
+
+| Parameter | Value | Rationale |
+|-----------|-------|-----------|
+| Neighbors (k) | 6 | Matches the hexagonal Visium spot layout |
+| Distance metric | Euclidean | Physical 2D tissue coordinates |
+| Edge weighting | Inverse distance | Closer spots contribute more |
+| Self-loops | Excluded | Standard for message-passing GNNs |
+
+After construction, the graph is partitioned into 8 spatial subgraphs using KMeans clustering on spot coordinates. Each subgraph becomes a batch element during GNN training, enabling mini-batch processing of the full tissue section.
+
+```python
+from sklearn.cluster import KMeans
+
+kmeans = KMeans(n_clusters=8, random_state=42)
+cluster_labels = kmeans.fit_predict(spatial_coords)
+```
+
+<Tip>
+Graph validation — checking connectivity and identifying isolated components — is performed after construction. Isolated spots are connected to their nearest neighbor to prevent nodes with no message-passing paths.
+</Tip>
+
+---
+
+## Temporal data preprocessing
+
+The RNN component processes GSE175634: scRNA-seq data from Elorbany et al. (2022) capturing cardiomyocyte differentiation across 7 time points (day 0, 1, 3, 5, 7, 11, and 15). Preprocessing converts per-cell counts into temporal sequences, where each sequence represents one individual's differentiation trajectory across all time points.
+
+### Quality control
+
+The temporal QC pipeline runs through `CardiomyocyteTemporalDataset._process_data()`:
+
+```python
+import scanpy as sc
+
+# Cell filtering: remove cells with too few or too many detected genes
+sc.pp.filter_cells(adata, min_genes=200)
+sc.pp.filter_cells(adata, max_genes=5000)
+
+# Gene filtering: remove genes expressed in fewer than 10 cells
+sc.pp.filter_genes(adata, min_cells=10)
+
+# Mitochondrial content filter
+adata.var['mt'] = adata.var_names.str.startswith('MT-')
+sc.pp.calculate_qc_metrics(adata, percent_top=None, log1p=False, inplace=True)
+adata = adata[adata.obs.pct_counts_mt < 20, :].copy()
+```
+
+Additional biological quality checks applied:
+- **Doublet detection** — cells with anomalously high gene counts (>5,000 genes) are treated as potential doublets and filtered by the `max_genes` threshold.
+- **Cell cycle scoring** — Scanpy's `score_genes_cell_cycle` can optionally be applied to regress out cell cycle effects before trajectory analysis.
+
+### Temporal sequence construction
+
+After per-cell QC, the pipeline aggregates cells by individual and time point to build temporal sequences. For each individual, the mean gene expression across all cells at each time point defines one step of the sequence:
+
+```python
+# Sequence construction from temporal_data_loader.py
+sequences = []
+for individual in individuals:
+    sequence_data = []
+    for timepoint in ['day0', 'day1', 'day3', 'day5', 'day7', 'day11', 'day15']:
+        tp_cells = individual_data[individual_data.obs['diffday'] == timepoint]
+        if len(tp_cells) >= min_cells_per_sequence:
+            mean_expression = np.mean(tp_cells.X, axis=0)
+            sequence_data.append(mean_expression)
+    # Pad to full sequence length if any timepoints are missing
+    while len(sequence_data) < seq_length:
+        sequence_data.append(np.zeros_like(sequence_data[-1]))
+    sequences.append(np.array(sequence_data))
+```
+
+Sequences shorter than 5 time points are discarded. Sequences with 5 or 6 time points are zero-padded to the full length of 7 before being passed to the BiLSTM.
+
+For the simpler `RealCardiacTemporalDataset` used during scripted training, overlapping windows of length 10 are sliced from a flattened trajectory array and passed to the RNN:
+
+```python
+# Overlapping sequence windowing (temporal_processor.py)
+for i in range(0, n_samples - sequence_length + 1, sequence_length // 2):
+    if i + sequence_length <= n_samples:
+        seq = features[i:i + sequence_length]
+        target = targets[i + sequence_length - 1]  # Label from last step
+        sequences.append(seq)
+        seq_targets.append(target)
+```
+
+### Feature engineering
+
+Three additional feature transformations are computed and optionally incorporated:
+
+- **Gene expression smoothing** — a moving average across time points reduces measurement noise in low-coverage cells.
+- **Differential expression** — trajectory-specific marker genes are identified by comparing expression at each time point against day 0, producing a ranked list used to inform the final highly variable gene selection.
+- **RNA velocity** — directional differentiation signal is estimated using RNA velocity, providing a pseudotime ordering that can supplement the physical time labels.
+
+---
+
+## Statistical preprocessing
+
+### Scaling strategy
+
+The GNN and RNN branches use different scalers because their architectures respond differently to input distributions:
+
+```python
+from sklearn.preprocessing import StandardScaler, MinMaxScaler
+
+# Z-score normalization for GNN: zero mean, unit variance
+# Graph convolution relies on relative differences between neighbors
+scaler_gnn = StandardScaler()
+X_gnn = scaler_gnn.fit_transform(spatial_features)
+
+# Min-max scaling for RNN: bounded [0, 1] range
+# LSTM gates are sigmoid-activated, so bounded inputs train more stably
+scaler_rnn = MinMaxScaler()
+X_rnn = scaler_rnn.fit_transform(temporal_features)
+```
+
+<Warning>
+Fit scalers on the training split only, then apply the fitted scaler to validation and test splits. Fitting on the full dataset causes data leakage and inflates reported accuracy.
+</Warning>
+
+### Dimensionality reduction
+
+Optional PCA is applied before passing features to each model branch. PCA compresses the feature space while retaining the majority of variance, which reduces memory usage and can improve convergence:
+
+```python
+from sklearn.decomposition import PCA
+
+# GNN branch: 128 components explaining 95% of spatial variance
+pca_gnn = PCA(n_components=128)
+X_gnn_pca = pca_gnn.fit_transform(X_gnn)
+print(f"GNN variance retained: {pca_gnn.explained_variance_ratio_.sum():.3f}")
+
+# RNN branch: 256 components explaining 90% of temporal variance
+pca_rnn = PCA(n_components=256)
+X_rnn_pca = pca_rnn.fit_transform(X_rnn)
+print(f"RNN variance retained: {pca_rnn.explained_variance_ratio_.sum():.3f}")
+```
+
+<AccordionGroup>
+  <Accordion title="Why different PCA dimensions for GNN vs RNN?">
+    The GNN processes 2,000 highly variable spatial genes per spot. Spatial transcriptomics data tends to be lower-rank than temporal scRNA-seq because physical neighborhood structure constrains expression diversity — 128 components capturing 95% of variance is sufficient. The RNN processes temporal sequences across 28,442 genes (the full filtered gene set), which has higher intrinsic dimensionality. 256 components are needed to retain 90% of temporal variance without over-compressing biologically meaningful trajectory differences.
+  </Accordion>
+  <Accordion title="Is PCA required?">
+    PCA is optional. The models can train directly on the full normalized feature matrices. PCA is recommended when GPU memory is limited (below 8GB VRAM) or when the dataset is significantly smaller than the feature dimension — both conditions apply to this dataset (159 samples, 640 combined features).
+  </Accordion>
+  <Accordion title="Normalization for hybrid embeddings">
+    After the GNN and RNN produce their 128-dimensional and 512-dimensional embeddings respectively, the embeddings themselves are not re-scaled before fusion. The fusion layer learns to reconcile the two embedding spaces. If you observe training instability, apply an additional `StandardScaler` to each embedding before concatenation.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Training guide" icon="play" href="/training/training-guide">
+    Run the GNN, RNN, and hybrid ensemble training scripts step by step.
+  </Card>
+  <Card title="Results" icon="chart-bar" href="/training/results">
+    See full performance metrics and per-class breakdowns for all models.
+  </Card>
+</CardGroup>

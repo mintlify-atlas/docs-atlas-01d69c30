@@ -1,0 +1,124 @@
+---
+title: "Model Architecture Overview: Hybrid GNN-RNN Framework"
+description: "A three-phase pipeline fusing 9.87M-parameter GNN and 7.34M-parameter RNN into a 15.2M hybrid model for cardiomyocyte differentiation prediction."
+---
+
+The Hybrid GNN-RNN framework processes two fundamentally different biological data modalities — spatial transcriptomics and temporal gene expression — through independent specialized models, then combines their learned representations via a fusion layer for final prediction. This multimodal approach captures both the spatial neighbourhood relationships between tissue spots and the developmental trajectory patterns unfolding over time, delivering a combined model with 15.2M trainable parameters and up to 96.67% classification accuracy.
+
+## Three-phase pipeline
+
+The architecture is organized into three sequential phases: individual model training, embedding extraction and alignment, and hybrid fusion with final classification.
+
+```text
+Phase 1: Individual Model Training
+────────────────────────────────────────────────────────────
+  Spatial Data                       Temporal Data
+  (10X Visium, 752 spots)           (scRNA-seq, 800 samples)
+  2,000 HVGs + coordinates          2,000 genes × 10 timepoints
+         │                                    │
+         ▼                                    ▼
+  ┌─────────────────┐             ┌──────────────────────┐
+  │  SpatialGNN     │             │   TemporalRNN        │
+  │  3-layer GAT    │             │   3-layer BiLSTM     │
+  │  GATConv heads  │             │   + Attention        │
+  │  9.87M params   │             │   7.34M params       │
+  └────────┬────────┘             └──────────┬───────────┘
+           │ 65.29% test acc                 │ 96.88% test acc
+           │                                 │
+Phase 2: Embedding Extraction & Alignment
+────────────────────────────────────────────────────────────
+           │                                 │
+           ▼                                 ▼
+  128-dim spatial embeddings       512-dim temporal embeddings
+           │                                 │
+           └──────────────┬──────────────────┘
+                          │ EmbeddingAligner
+                          │ (StandardScaler normalization)
+                          ▼
+                  640-dim combined input
+                          │
+Phase 3: Hybrid Fusion & Classification
+────────────────────────────────────────────────────────────
+                          ▼
+          ┌───────────────┼───────────────┐
+          │               │               │
+          ▼               ▼               ▼
+  ConcatenationFusion  EnsembleFusion  AttentionFusion
+  640→256→128→4       0.3·GNN+0.7·RNN  MultiheadAttn(640,8)
+  93.33% accuracy     96.67% accuracy  90.00% accuracy
+          │               │               │
+          └───────────────┴───────────────┘
+                          │
+                    4-class output
+               (differentiation trajectories)
+```
+
+## Parameter summary
+
+| Component | Parameters | Output dimension | Test accuracy |
+|-----------|-----------|-----------------|---------------|
+| SpatialGNN | 9.87M | 128-dim embeddings | 65.29% |
+| TemporalRNN | 7.34M | 512-dim embeddings | 96.88% |
+| Hybrid model (combined) | 15.2M | 4-class logits | up to 96.67% |
+
+<Note>
+  The hybrid model does not retrain the GNN or RNN. It loads their saved embeddings, aligns them via `EmbeddingAligner`, and trains only the fusion head — making hybrid training fast (~45 minutes).
+</Note>
+
+## Phase 1: Individual models
+
+Each model is trained independently on its native data modality and optimized to produce informative intermediate embeddings, not just final predictions.
+
+### Spatial GNN
+
+The GNN processes tissue spot data from 10X Genomics Visium spatial transcriptomics. Each of the 752 tissue spots becomes a graph node with a 2,000-gene feature vector. A K-nearest-neighbour graph with k=6 connects spatially proximate spots, encoding tissue microenvironment context. Three `GATConv` layers with multi-head attention propagate neighbourhood information, and global mean pooling collapses node representations to a 128-dimensional graph embedding.
+
+### Temporal RNN
+
+The RNN processes longitudinal single-cell RNA-seq data from the GSE175634 differentiation time series. Each sample is a 2,000-gene expression matrix measured across 10 timepoints. A three-layer bidirectional LSTM with temporal attention captures both forward and backward differentiation dynamics, producing a 512-dimensional embedding that encodes the full trajectory.
+
+## Phase 2: Embedding alignment
+
+Before fusion, embeddings from both models must be aligned to the same sample space. The `EmbeddingAligner` class handles this in three steps.
+
+<Steps>
+  <Step title="Load embeddings">
+    Load saved `.npy` embedding files from the GNN and RNN output directories. If GNN embeddings are unavailable, synthetic embeddings are generated to match RNN sample count.
+  </Step>
+  <Step title="Align by sample ID">
+    Match embeddings using saved `sample_ids.npy` metadata. If no shared IDs exist, fall back to class-stratified alignment — selecting the minimum number of samples per class from each modality.
+  </Step>
+  <Step title="Normalize">
+    Apply `StandardScaler` independently to GNN (128-dim) and RNN (512-dim) embeddings. Optional PCA dimensionality reduction is available for memory-constrained environments.
+  </Step>
+</Steps>
+
+## Phase 3: Fusion strategies
+
+Three fusion strategies are available, each representing a different approach to combining spatial and temporal information.
+
+<CardGroup cols={2}>
+  <Card title="Concatenation fusion" icon="arrow-right-arrow-left" href="/architecture/fusion-strategies">
+    Early fusion: concatenates GNN and RNN embeddings into a 640-dim vector, then passes through a shared MLP classifier. 93.33% accuracy.
+  </Card>
+  <Card title="Ensemble fusion" icon="scale-balanced" href="/architecture/fusion-strategies">
+    Late fusion: maintains separate GNN and RNN classification heads, then combines their outputs with learnable weights (0.3/0.7). Best accuracy at 96.67%.
+  </Card>
+  <Card title="Attention fusion" icon="wand-magic-sparkles" href="/architecture/fusion-strategies">
+    Dynamic fusion: uses `MultiheadAttention(640, 8)` to compute per-sample importance weights over the combined embedding. 90.00% accuracy.
+  </Card>
+  <Card title="Fusion strategies guide" icon="book" href="/architecture/fusion-strategies">
+    Full implementation details, code definitions, performance comparison, and guidance on choosing a strategy.
+  </Card>
+</CardGroup>
+
+## Explore each component
+
+<CardGroup cols={2}>
+  <Card title="GNN component" icon="diagram-project" href="/architecture/gnn-component">
+    3-layer GATConv architecture, K-NN spatial graph construction, training strategy, and spatial embedding extraction.
+  </Card>
+  <Card title="RNN component" icon="timeline" href="/architecture/rnn-component">
+    3-layer BiLSTM with temporal attention, positional encoding, cardiac pattern detection, and trajectory embedding.
+  </Card>
+</CardGroup>
